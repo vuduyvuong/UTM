@@ -38,6 +38,7 @@ interface MonitoringStoreState {
   // Tracked Entities
   uavStates: Record<string, ObservedUAVState>;
   selectedUavId: string | null;
+  selectedPlanId: string | null;
   flightPlans: Record<string, FlightPlan>;
   restrictedZones: RestrictedZone[];
   alerts: MonitoringAlert[];
@@ -59,11 +60,17 @@ interface MonitoringStoreState {
   renderEngine: 'THREE_3D' | 'CESIUM_MAP';
   showZones: boolean;
   showPlans: boolean;
+  showPlannedGhosts: boolean;
   showTrails: boolean;
   showPredictions: boolean;
   show3DCity: boolean;
   mapStyle: 'DARK' | 'SATELLITE' | 'STREET';
   cameraTarget: CameraTarget | null;
+
+  // 4D Time-Inspection & Sampling Controls
+  inspectTimeUtc: string | null;
+  inspectPlaying: boolean;
+  sampleIntervalSec: number;
 
   // Outbound Delivery to Vuong (UTM Ops)
   vuongOutboundUrl: string;
@@ -92,12 +99,17 @@ interface MonitoringStoreState {
     reason: string
   ) => Promise<void>;
   selectUav: (id: string | null) => void;
+  selectPlan: (planId: string | null) => void;
   focusUav: (id: string) => void;
   setSearchQuery: (query: string) => void;
   setStatusFilter: (filter: 'ALL' | 'FLYING' | 'ALERT' | 'STALE') => void;
   acknowledgeAlert: (alertId: string) => void;
   clearAlerts: () => void;
-  toggleLayer: (layer: 'zones' | 'plans' | 'trails' | 'city3d' | 'predictions') => void;
+  toggleLayer: (layer: 'zones' | 'plans' | 'trails' | 'city3d' | 'predictions' | 'ghosts') => void;
+  setInspectTimeUtc: (iso: string | null) => void;
+  setInspectPlaying: (playing: boolean) => void;
+  setSampleIntervalSec: (seconds: number) => void;
+  stepInspectTimeMinutes: (deltaMinutes: number) => void;
   setRenderEngine: (engine: 'THREE_3D' | 'CESIUM_MAP') => void;
   setMapStyle: (style: 'DARK' | 'SATELLITE' | 'STREET') => void;
   setLeftPanelOpen: (open: boolean) => void;
@@ -145,6 +157,7 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
   uavStates: {},
   selectedUavId: null,
+  selectedPlanId: null,
   flightPlans: initialPlansMap,
   restrictedZones: DANANG_RESTRICTED_ZONES,
   alerts: [],
@@ -170,12 +183,16 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
   showZones: true,
   showPlans: true,
+  showPlannedGhosts: true,
   showTrails: true,
   showPredictions: true,
   show3DCity: true,
   renderEngine: 'THREE_3D',
   mapStyle: 'DARK',
   cameraTarget: null,
+  inspectTimeUtc: null,
+  inspectPlaying: false,
+  sampleIntervalSec: 300,
 
   vuongOutboundUrl:
     import.meta.env.VITE_VUONG_OUTBOUND_URL || 'http://localhost:8080/api/integration/monitoring-updates',
@@ -241,6 +258,25 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
   selectUav: (id: string | null) => set({ selectedUavId: id }),
 
+  selectPlan: (planId: string | null) => {
+    const plan = planId ? get().flightPlans[planId] : undefined;
+    const firstWp = plan?.waypoints?.[0];
+    set({
+      selectedPlanId: planId,
+      ...(firstWp
+        ? {
+            cameraTarget: {
+              latitude: firstWp.latitude - 0.0022,
+              longitude: firstWp.longitude - 0.0012,
+              altitude_m: Math.max(firstWp.altitude_m + 220, 340),
+              heading_deg: 20,
+              timestamp: Date.now(),
+            },
+          }
+        : {}),
+    });
+  },
+
   focusUav: (id: string) => {
     const uav = get().uavStates[id];
     if (uav) {
@@ -294,12 +330,63 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
   clearAlerts: () => set({ alerts: [] }),
 
-  toggleLayer: (layer: 'zones' | 'plans' | 'trails' | 'city3d' | 'predictions') => {
+  toggleLayer: (layer: 'zones' | 'plans' | 'trails' | 'city3d' | 'predictions' | 'ghosts') => {
     if (layer === 'zones') set((s) => ({ showZones: !s.showZones }));
     if (layer === 'plans') set((s) => ({ showPlans: !s.showPlans }));
+    if (layer === 'ghosts') set((s) => ({ showPlannedGhosts: !s.showPlannedGhosts }));
     if (layer === 'trails') set((s) => ({ showTrails: !s.showTrails }));
     if (layer === 'city3d') set((s) => ({ show3DCity: !s.show3DCity }));
     if (layer === 'predictions') set((s) => ({ showPredictions: !s.showPredictions }));
+  },
+
+  setInspectTimeUtc: (iso: string | null) =>
+    set(iso === null ? { inspectTimeUtc: null, inspectPlaying: false } : { inspectTimeUtc: iso }),
+
+  setInspectPlaying: (playing: boolean) => set({ inspectPlaying: playing }),
+
+  setSampleIntervalSec: (seconds: number) =>
+    set({ sampleIntervalSec: Math.min(3600, Math.max(5, Math.round(seconds))) }),
+
+  stepInspectTimeMinutes: (deltaMinutes: number) => {
+    const state = get();
+    if (state.inspectTimeUtc) {
+      const currentMs = Date.parse(state.inspectTimeUtc);
+      if (Number.isFinite(currentMs)) {
+        set({ inspectTimeUtc: new Date(currentMs + deltaMinutes * 60_000).toISOString() });
+        return;
+      }
+    }
+
+    const baseIso = state.mode === 'DEMO' ? state.simClockIso : state.wallClockIso;
+    let baseMs = Date.parse(baseIso);
+    if (!Number.isFinite(baseMs)) baseMs = Date.now();
+
+    const selectedUav = state.selectedUavId ? state.uavStates[state.selectedUavId] : undefined;
+    const plansList = Object.values(state.flightPlans).filter(
+      (p) => p.status !== 'CANCELLED' && p.status !== 'COMPLETED'
+    );
+    const targetPlan =
+      (selectedUav?.flight_plan_id ? state.flightPlans[selectedUav.flight_plan_id] : undefined) ||
+      (selectedUav
+        ? plansList.find(
+            (p) =>
+              p.uav_id === selectedUav.uav_id ||
+              (Boolean(p.callsign) && (p.callsign === selectedUav.uav_id || p.callsign === selectedUav.callsign))
+          )
+        : undefined) ||
+      plansList[0];
+
+    if (targetPlan) {
+      const startMs = Date.parse(targetPlan.departure_time_utc);
+      const endMs = Date.parse(targetPlan.estimated_arrival_time_utc);
+      if (Number.isFinite(startMs) && Number.isFinite(endMs) && (baseMs < startMs || baseMs > endMs)) {
+        const offsetMin = deltaMinutes >= 0 ? deltaMinutes : 0;
+        set({ inspectTimeUtc: new Date(startMs + offsetMin * 60_000).toISOString() });
+        return;
+      }
+    }
+
+    set({ inspectTimeUtc: new Date(baseMs + deltaMinutes * 60_000).toISOString() });
   },
 
   setRenderEngine: (engine: 'THREE_3D' | 'CESIUM_MAP') => set({ renderEngine: engine }),
@@ -449,11 +536,15 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
     set({
       mode: newMode,
+      vuongOutboundEnabled: newMode === 'LIVE',
       uavStates: {},
       alerts: [],
       flightPlans: newMode === 'DEMO' ? { ...initialPlansMap } : {},
       opsConnectionStatus: 'DISCONNECTED',
       selectedUavId: null,
+      selectedPlanId: null,
+      inspectTimeUtc: null,
+      inspectPlaying: false,
       conflictDemoActive: false,
       connectionStatus: 'CONNECTING',
       connectionMessage: `Đang chuyển sang chế độ ${newMode}...`,
@@ -585,8 +676,8 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
           : {}),
       });
 
-      // Export verified snapshot to Part 5 bridge
-      part5Bridge.generateSnapshot(newStates, currentAlerts);
+      // Export verified snapshot (with active restricted zones) to Part 5 bridge
+      part5Bridge.generateSnapshot(newStates, currentAlerts, state.restrictedZones);
     }
 
     // Handle Alert Messages
@@ -664,10 +755,42 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
       updatedMap[uav.uav_id] = evaluated;
     });
 
+    let nextInspectTimeUtc = state.inspectTimeUtc;
+    if (state.inspectPlaying) {
+      const plansList = Object.values(state.flightPlans).filter(
+        (p) => p.status !== 'CANCELLED' && p.status !== 'COMPLETED'
+      );
+      const selectedUav = state.selectedUavId ? updatedMap[state.selectedUavId] : undefined;
+      const targetPlan =
+        (state.selectedPlanId ? state.flightPlans[state.selectedPlanId] : undefined) ||
+        (selectedUav?.flight_plan_id ? state.flightPlans[selectedUav.flight_plan_id] : undefined) ||
+        plansList[0];
+      if (targetPlan) {
+        const startMs = Date.parse(targetPlan.departure_time_utc);
+        const endMs = Date.parse(targetPlan.estimated_arrival_time_utc);
+        if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+          const curMs = state.inspectTimeUtc ? Date.parse(state.inspectTimeUtc) : startMs;
+          const stepMs = Math.max(5_000, Math.round((endMs - startMs) / 20));
+          const advancedMs = !Number.isFinite(curMs) || curMs < startMs || curMs + stepMs > endMs ? startMs : curMs + stepMs;
+          nextInspectTimeUtc = new Date(advancedMs).toISOString();
+        }
+      }
+    }
+
     if (hasChanges || newAlerts.length > 0) {
       const combinedAlerts = newAlerts.length > 0 ? [...newAlerts, ...state.alerts.slice(0, 49)] : state.alerts;
-      set({ uavStates: updatedMap, alerts: combinedAlerts });
-      part5Bridge.generateSnapshot(updatedMap, combinedAlerts);
+      set({
+        uavStates: updatedMap,
+        alerts: combinedAlerts,
+        wallClockIso: now.toISOString(),
+        ...(state.inspectPlaying ? { inspectTimeUtc: nextInspectTimeUtc } : {}),
+      });
+      part5Bridge.generateSnapshot(updatedMap, combinedAlerts, state.restrictedZones);
+    } else {
+      set({
+        wallClockIso: now.toISOString(),
+        ...(state.inspectPlaying ? { inspectTimeUtc: nextInspectTimeUtc } : {}),
+      });
     }
 
     livenessTickCount += 1;
