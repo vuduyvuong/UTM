@@ -8,6 +8,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), (cesiumPlugin as any)()],
   server: {
     port: 3000,
+    host: true,
     open: false,
   },
 })

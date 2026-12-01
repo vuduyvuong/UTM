@@ -138,7 +138,145 @@ const synchronizer = new TelemetrySynchronizer();
 let activeDataSource: IDataSource | null = null;
 let opsDataSource: LiveWebSocketDataSource | null = null;
 let livenessTimer: number | null = null;
+let livePlansTimer: number | null = null;
 let livenessTickCount = 0;
+
+function normalizeKhoi1Plan(raw: Record<string, unknown>): FlightPlan | null {
+  const planId = typeof raw.plan_id === 'string' ? raw.plan_id : '';
+  const uavId = typeof raw.uav_id === 'string' ? raw.uav_id : '';
+  if (!planId || !uavId) return null;
+
+  const rawWps = Array.isArray(raw.waypoints) ? raw.waypoints : [];
+  const defaultSpeed =
+    typeof (raw.uav_profile as { max_speed_mps?: number } | undefined)?.max_speed_mps === 'number'
+      ? (raw.uav_profile as { max_speed_mps: number }).max_speed_mps
+      : 14;
+  const depUtc = typeof raw.departure_time_utc === 'string' ? raw.departure_time_utc : new Date().toISOString();
+  const arrUtc =
+    typeof raw.estimated_arrival_time_utc === 'string'
+      ? raw.estimated_arrival_time_utc
+      : new Date(Date.now() + 300_000).toISOString();
+
+  const waypoints = rawWps
+    .map((wp: Record<string, unknown>, idx: number) => {
+      const lat = Number(wp.latitude ?? wp.lat);
+      const lon = Number(wp.longitude ?? wp.lng ?? wp.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+      const alt = Number(wp.altitude_m ?? wp.altitude ?? 60);
+      const plannedTime =
+        typeof wp.planned_time_utc === 'string'
+          ? wp.planned_time_utc
+          : typeof wp.time === 'string'
+            ? wp.time
+            : idx === rawWps.length - 1
+              ? arrUtc
+              : depUtc;
+      return {
+        id: typeof wp.id === 'string' ? wp.id : `WP-${idx + 1}`,
+        name: typeof wp.name === 'string' ? wp.name : idx === 0 ? 'Điểm đi' : idx === rawWps.length - 1 ? 'Điểm đến' : `WP-${idx + 1}`,
+        latitude: lat,
+        longitude: lon,
+        altitude_m: Number.isFinite(alt) ? alt : 60,
+        planned_speed_mps: Number(wp.planned_speed_mps ?? defaultSpeed),
+        planned_time_utc: plannedTime,
+      };
+    })
+    .filter((w): w is NonNullable<typeof w> => w !== null);
+
+  if (waypoints.length < 2) return null;
+
+  return {
+    plan_id: planId,
+    source: 'UTM_OPS',
+    altitude_reference: raw.altitude_reference === 'AMSL' || raw.altitude_reference === 'MSL' ? 'MSL' : 'AGL',
+    departure_name: typeof raw.departure_name === 'string' ? raw.departure_name : null,
+    destination_name: typeof raw.destination_name === 'string' ? raw.destination_name : null,
+    uav_id: uavId,
+    callsign: typeof raw.callsign === 'string' ? raw.callsign : uavId,
+    operator_id: typeof raw.operator_id === 'string' ? raw.operator_id : undefined,
+    uav_profile: raw.uav_profile as FlightPlan['uav_profile'],
+    departure_time_utc: depUtc,
+    estimated_arrival_time_utc: arrUtc,
+    corridor_width_m: 120,
+    altitude_corridor_m: 30,
+    time_tolerance_s: 30,
+    waypoints,
+    status: (typeof raw.status === 'string' ? raw.status : 'APPROVED') as FlightPlan['status'],
+  };
+}
+
+async function fetchLiveFlightPlans(setState: (fn: (s: MonitoringStoreState) => Partial<MonitoringStoreState>) => void) {
+  const khoi1PlansUrl =
+    (import.meta.env.VITE_KHOI1_PLANS_URL as string | undefined) ||
+    'http://localhost:8080/api/integration/flight-plans';
+
+  try {
+    const res = await fetch(khoi1PlansUrl);
+    if (res.ok) {
+      const list = (await res.json()) as Record<string, unknown>[];
+      if (Array.isArray(list)) {
+        const nextPlans: Record<string, FlightPlan> = {};
+        for (const item of list) {
+          const normalized = normalizeKhoi1Plan(item);
+          if (normalized) nextPlans[normalized.plan_id] = normalized;
+        }
+        setState((s) => ({
+          flightPlans: { ...s.flightPlans, ...nextPlans },
+        }));
+        return;
+      }
+    }
+  } catch {
+    // Fallback to Khối 2 /api/state routes if Khối 1 is unreachable
+  }
+
+  try {
+    const res2 = await fetch('http://localhost:8001/api/state');
+    if (!res2.ok) return;
+    const data = (await res2.json()) as {
+      routes?: Record<string, Array<{ name?: string; latitude: number; longitude: number; altitude_m: number }>>;
+      live_uavs?: Record<string, { flightPlanId?: string; callsign?: string }>;
+    };
+    const routes = data.routes || {};
+    const liveUavs = data.live_uavs || {};
+    const fallbackPlans: Record<string, FlightPlan> = {};
+    for (const [uid, wps] of Object.entries(routes)) {
+      if (!Array.isArray(wps) || wps.length < 2) continue;
+      const pkt = liveUavs[uid];
+      const planId = pkt?.flightPlanId || `FP-${uid}`;
+      const depMs = Date.now();
+      fallbackPlans[planId] = {
+        plan_id: planId,
+        source: 'UTM_OPS',
+        altitude_reference: 'AGL',
+        uav_id: uid,
+        callsign: pkt?.callsign || uid,
+        departure_time_utc: new Date(depMs).toISOString(),
+        estimated_arrival_time_utc: new Date(depMs + 300_000).toISOString(),
+        corridor_width_m: 120,
+        altitude_corridor_m: 30,
+        time_tolerance_s: 30,
+        waypoints: wps.map((w, idx) => ({
+          id: `WP-${idx + 1}`,
+          name: w.name || `WP-${idx + 1}`,
+          latitude: w.latitude,
+          longitude: w.longitude,
+          altitude_m: w.altitude_m,
+          planned_speed_mps: 13,
+          planned_time_utc: new Date(depMs + idx * 60_000).toISOString(),
+        })),
+        status: 'ACTIVE',
+      };
+    }
+    if (Object.keys(fallbackPlans).length > 0) {
+      setState((s) => ({
+        flightPlans: { ...fallbackPlans, ...s.flightPlans },
+      }));
+    }
+  } catch {
+    // Ignore when both backends are offline
+  }
+}
 
 // Initial flight plans map
 const initialPlansMap: Record<string, FlightPlan> = {};
@@ -533,6 +671,10 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
     opsDataSource?.stop();
     opsDataSource = null;
+    if (livePlansTimer) {
+      window.clearInterval(livePlansTimer);
+      livePlansTimer = null;
+    }
 
     set({
       mode: newMode,
@@ -569,6 +711,11 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
     });
 
     if (newMode === 'LIVE') {
+      void fetchLiveFlightPlans(set);
+      livePlansTimer = window.setInterval(() => {
+        void fetchLiveFlightPlans(set);
+      }, 3000);
+
       opsDataSource = new LiveWebSocketDataSource(store.opsWsUrl);
       opsDataSource.start({
         onMessage: (msg) => {
@@ -850,6 +997,10 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
     livenessTickCount = 0;
     opsDataSource?.stop();
     opsDataSource = null;
+    if (livePlansTimer) {
+      window.clearInterval(livePlansTimer);
+      livePlansTimer = null;
+    }
     set({ opsConnectionStatus: 'DISCONNECTED' });
     if (activeDataSource) {
       activeDataSource.stop();
@@ -858,6 +1009,10 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
     if (livenessTimer) {
       window.clearInterval(livenessTimer);
       livenessTimer = null;
+    }
+    if (livePlansTimer) {
+      window.clearInterval(livePlansTimer);
+      livePlansTimer = null;
     }
   },
 }));
