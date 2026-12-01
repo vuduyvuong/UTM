@@ -57,6 +57,8 @@ class SimulatedUAV:
     sequence: int = 0
     last_command_feedback: Optional[Dict[str, Any]] = None
     trail: List[Tuple[float, float, float]] = field(default_factory=list)
+    reached_final_wp: bool = False
+    mission_completed: bool = False
 
 
 def _haversine_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -422,10 +424,16 @@ class PX4SitlEngine:
             if not isinstance(entry, dict):
                 continue
             serial = str(entry.get("serialNumber") or "").strip()
-            if not serial or serial in self.uavs:
+            if not serial:
                 continue
 
             active_fp = entry.get("activeFlightPlan") if isinstance(entry.get("activeFlightPlan"), dict) else None
+            has_active_plan = active_fp is not None
+            incoming_fp_id = str(active_fp["flightId"]) if has_active_plan and active_fp.get("flightId") else f"REG-{serial}"
+            existing_uav = self.uavs.get(serial)
+            if existing_uav is not None:
+                if not has_active_plan or existing_uav.flight_plan_id == incoming_fp_id:
+                    continue
             parsed_wps: List[Waypoint4D] = []
             if active_fp and active_fp.get("trajectoryJson"):
                 try:
@@ -473,7 +481,7 @@ class PX4SitlEngine:
 
             self.uavs[serial] = SimulatedUAV(
                 uav_id=serial,
-                system_id=len(self.uavs) + 1,
+                system_id=existing_uav.system_id if existing_uav is not None else len(self.uavs) + 1,
                 callsign=serial,
                 flight_plan_id=flight_plan_id,
                 waypoints=parsed_wps,
@@ -508,6 +516,14 @@ class PX4SitlEngine:
                 False,
                 "REJECTED_UNKNOWN_UAV",
                 {"message": f"Không tìm thấy UAV '{uav_id}' trong phiên mô phỏng PX4"},
+            )
+
+        target_plan_id = parameters.get("flight_plan_id") or parameters.get("flightPlanId")
+        if target_plan_id and uav.flight_plan_id != str(target_plan_id):
+            return (
+                False,
+                "REJECTED_PLAN_MISMATCH",
+                {"message": f"UAV '{uav_id}' đang bay kế hoạch '{uav.flight_plan_id}', không khớp '{target_plan_id}'"},
             )
 
         cmd = command_type.strip().upper()
@@ -653,6 +669,8 @@ class PX4SitlEngine:
                     uav.climb_rate_m_s = 0.0
                     uav.groundspeed_m_s = 0.0
                     uav.landed_state = "ON_GROUND"
+                    if uav.reached_final_wp:
+                        uav.mission_completed = True
                 else:
                     uav.climb_rate_m_s = -min(4.0, max(1.5, uav.altitude_agl_m * 0.4))
                     uav.altitude_agl_m = max(0.0, uav.altitude_agl_m + uav.climb_rate_m_s * dt_sec)
@@ -676,7 +694,15 @@ class PX4SitlEngine:
                     uav.latitude, uav.longitude, target_wp.latitude, target_wp.longitude
                 )
                 if uav.flight_mode not in ("AUTO.TAKEOFF", "AUTO.LAND") and dist_to_wp < max(12.0, uav.groundspeed_m_s * 1.1):
-                    if uav.flight_mode == "AUTO.MISSION" and uav.current_wp_idx >= len(uav.waypoints) - 1:
+                    is_registered_mission = not (
+                        uav.flight_plan_id.startswith("FP-DANANG-") or uav.flight_plan_id.startswith("REG-")
+                    )
+                    if is_registered_mission and uav.current_wp_idx >= len(uav.waypoints) - 1:
+                        uav.reached_final_wp = True
+                        uav.flight_mode = "AUTO.LAND"
+                        uav.target_altitude_m = 0.0
+                        uav.target_speed_m_s = 0.0
+                    elif uav.flight_mode == "AUTO.MISSION" and uav.current_wp_idx >= len(uav.waypoints) - 1:
                         # Loop strictly forward A -> B so UAV never flies backwards B -> A
                         start_wp = uav.waypoints[0]
                         uav.latitude = start_wp.latitude
@@ -783,6 +809,7 @@ class PX4SitlEngine:
                 "callsign": uav.callsign,
                 "system_id": uav.system_id,
                 "flightPlanId": uav.flight_plan_id,
+                "mission_completed": uav.mission_completed,
                 "simulationTimeSec": sim_time_sec,
                 "simulator_source": {
                     "engine": self.source_mode,
@@ -796,6 +823,7 @@ class PX4SitlEngine:
                     "armed": uav.armed,
                     "flight_mode": uav.flight_mode,
                     "landed_state": uav.landed_state,
+                    "mission_completed": uav.mission_completed,
                 },
                 "position": {
                     "latitude": lat_rounded,
