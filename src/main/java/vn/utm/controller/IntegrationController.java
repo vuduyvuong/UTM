@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpSession;
 import java.util.*;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,13 +27,16 @@ public class IntegrationController {
     private final MonitoringFeedbackService monitoringFeedback;
     private final DroneRepository drones;
     private final FlightPlanRepository flights;
+    private final ObjectMapper mapper;
 
     public IntegrationController(FlightIntegrationService integration, UtmService utm, AuthService auth,
-            MonitoringFeedbackService monitoringFeedback, DroneRepository drones, FlightPlanRepository flights) {
+            MonitoringFeedbackService monitoringFeedback, DroneRepository drones, FlightPlanRepository flights,
+            ObjectMapper mapper) {
         this.integration = integration; this.utm = utm; this.auth = auth;
         this.monitoringFeedback = monitoringFeedback;
         this.drones = drones;
         this.flights = flights;
+        this.mapper = mapper;
     }
 
     @GetMapping("/integrations")
@@ -141,6 +145,47 @@ public class IntegrationController {
                 item.put("activeFlightPlan", fpMap);
             } else {
                 item.put("activeFlightPlan", null);
+            }
+            result.add(item);
+        }
+        return result;
+    }
+
+    @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.OPTIONS})
+    @GetMapping("/integration/flight-plans")
+    @Operation(summary = "Danh sách kế hoạch bay cho Khối 4", description = "Trả các kế hoạch bay APPROVED/ACTIVE/COMPLETED kèm waypoints để Khối 4 đồng bộ hiển thị realtime.")
+    public List<Map<String, Object>> getIntegrationFlightPlans() {
+        List<FlightPlan> relevant = flights.findAll().stream()
+                .filter(f -> f.isActive() && f.getDeletedAt() == null
+                        && (f.getStatus() == FlightStatus.APPROVED
+                                || f.getStatus() == FlightStatus.ACTIVE
+                                || f.getStatus() == FlightStatus.COMPLETED))
+                .sorted(Comparator.comparing(FlightPlan::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (FlightPlan fp : relevant) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("plan_id", fp.getId() != null ? fp.getId().toString() : null);
+            item.put("uav_id", fp.getDrone() != null ? fp.getDrone().getSerialNumber() : null);
+            item.put("callsign", fp.getDrone() != null ? fp.getDrone().getSerialNumber() : null);
+            item.put("operator_id", fp.getOperator() != null && fp.getOperator().getId() != null ? fp.getOperator().getId().toString() : null);
+            item.put("status", fp.getStatus() != null ? fp.getStatus().name() : "APPROVED");
+            item.put("altitude_reference", fp.getAltitudeReference());
+            item.put("departure_name", fp.getDepartureName());
+            item.put("destination_name", fp.getDestinationName());
+            item.put("departure_time_utc", fp.getStartTime() != null ? fp.getStartTime().toString() : null);
+            item.put("estimated_arrival_time_utc", fp.getEndTime() != null ? fp.getEndTime().toString() : null);
+            if (fp.getDrone() != null) {
+                Map<String, Object> profile = new LinkedHashMap<>();
+                profile.put("max_speed_mps", fp.getDrone().getMaxSpeed());
+                profile.put("max_flight_time_min", fp.getDrone().getMaxFlightTime());
+                item.put("uav_profile", profile);
+            }
+            try {
+                item.put("waypoints", fp.getTrajectoryJson() != null ? mapper.readTree(fp.getTrajectoryJson()) : List.of());
+            } catch (Exception ignored) {
+                item.put("waypoints", List.of());
             }
             result.add(item);
         }

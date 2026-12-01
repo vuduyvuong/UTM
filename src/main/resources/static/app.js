@@ -1,8 +1,9 @@
 'use strict';
 
 const $ = selector => document.querySelector(selector);
-const state = {me: null, tab: 'drones', page: 0, rows: [], totalPages: 0, review: null, generation: 0, loadId: 0, myDroneSerials: new Set()};
+const state = {me: null, tab: 'drones', page: 0, rows: [], totalPages: 0, review: null, generation: 0, loadId: 0, myDroneSerials: new Set(), pausedFlights: new Set(), completedFlights: new Set()};
 let monitoringFeedTimer = null;
+let flightLivePollTimer = null;
 const staff = () => ['ADMIN', 'MANAGER'].includes(state.me?.role);
 const admin = () => state.me?.role === 'ADMIN';
 const manager = () => state.me?.role === 'MANAGER';
@@ -62,14 +63,80 @@ function stopMonitoringFeedPolling() {
   }
 }
 
+function stopFlightLivePolling() {
+  if (flightLivePollTimer) {
+    clearInterval(flightLivePollTimer);
+    flightLivePollTimer = null;
+  }
+}
+
+async function syncFlightLiveStatus() {
+  if (state.tab !== 'flights' || !state.rows.some(r => r.status === 'ACTIVE')) {
+    stopFlightLivePolling();
+    return;
+  }
+  try {
+    const res = await fetch('http://127.0.0.1:8001/api/state');
+    if (!res.ok) return;
+    const data = await res.json();
+    const liveUavs = data?.live_uavs || {};
+    let changed = false;
+    for (const row of state.rows) {
+      if (row.status !== 'ACTIVE') continue;
+      const pkt =
+        Object.values(liveUavs).find(u => u.flightPlanId === row.id) ||
+        Object.values(liveUavs).find(u => !u.flightPlanId && u.uav_id === row.drone?.serialNumber);
+      if (!pkt) continue;
+      const isPaused = pkt.status?.flight_mode === 'AUTO.LOITER';
+      const isCompleted = Boolean(pkt.status?.mission_completed || pkt.mission_completed);
+      if (isPaused !== state.pausedFlights.has(row.id)) {
+        if (isPaused) state.pausedFlights.add(row.id);
+        else state.pausedFlights.delete(row.id);
+        changed = true;
+      }
+      if (isCompleted !== state.completedFlights.has(row.id)) {
+        if (isCompleted) state.completedFlights.add(row.id);
+        else state.completedFlights.delete(row.id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      renderFlightRowsOnly();
+    }
+  } catch {
+    // Khối 2 offline; keep current UI state
+  }
+}
+
+function renderFlightRowsOnly() {
+  if (state.tab !== 'flights') return;
+  const tbody = $('#list tbody');
+  if (!tbody) return;
+  tbody.innerHTML = state.rows.map(row => `<tr>${renderRow(row)}</tr>`).join('');
+}
+
+function ensureFlightLivePolling() {
+  if (state.tab === 'flights' && state.rows.some(r => r.status === 'ACTIVE')) {
+    void syncFlightLiveStatus();
+    if (!flightLivePollTimer) {
+      flightLivePollTimer = setInterval(() => { void syncFlightLiveStatus(); }, 2000);
+    }
+  } else {
+    stopFlightLivePolling();
+  }
+}
+
 function showAuth() {
   stopMonitoringFeedPolling();
+  stopFlightLivePolling();
   state.generation++;
   state.loadId++;
   state.me = null;
   state.review = null;
   state.rows = [];
   state.myDroneSerials = new Set();
+  state.pausedFlights = new Set();
+  state.completedFlights = new Set();
   state.page = 0;
   state.totalPages = 0;
   $('#list').replaceChildren();
@@ -236,7 +303,7 @@ async function loadMonitoringFeed() {
   }
 }
 
-const actionButton = (action, id, label) => `<button type="button" data-action="${action}" data-id="${id}">${label}</button>`;
+const actionButton = (action, id, label, extraAttr = '') => `<button type="button" data-action="${action}" data-id="${id}" ${extraAttr}>${label}</button>`;
 const formatTime = time => new Date(time).toLocaleString('vi-VN', {timeZone: 'Asia/Ho_Chi_Minh'});
 const toUtc = time => new Date(time.length === 16 ? time + ':00+07:00' : time + '+07:00').toISOString();
 function prettyJson(json) { try { return JSON.stringify(JSON.parse(json), null, 2); } catch { return json; } }
@@ -269,18 +336,33 @@ function renderRow(row) {
       }
     }
     if (active && operator() && row.operator.id === state.me.id) {
-      if (row.status === 'APPROVED') actions += actionButton('status:ACTIVE', id, '▶ Bắt đầu bay');
-      if (row.status === 'ACTIVE') actions += actionButton('status:COMPLETED', id, '■ Kết thúc bay');
-      if (['PENDING', 'APPROVED'].includes(row.status) && new Date(row.startTime) > new Date()) {
+      if (row.status === 'APPROVED') {
+        actions += actionButton('status:ACTIVE', id, '▶ Bắt đầu');
+      } else if (row.status === 'ACTIVE') {
+        const isPaused = state.pausedFlights.has(id);
+        const isCompleted = state.completedFlights.has(id);
+        actions += actionButton('toggle-pause', id, isPaused ? '▶ Resume' : '⏸ Pause');
+        actions += actionButton(
+          'status:COMPLETED',
+          id,
+          '■ Kết thúc',
+          isCompleted
+            ? 'title="UAV đã hoàn thành lộ trình, bấm để kết thúc chuyến bay"'
+            : 'disabled style="opacity:0.4;cursor:not-allowed;" title="Chỉ bấm được khi UAV đã hoàn thành bay"'
+        );
+        actions += actionButton('track-uav', id, '🗺️ Xem lộ trình bay');
+      } else if (row.status === 'COMPLETED') {
+        actions += actionButton('track-uav', id, '🗺️ Xem lộ trình bay');
+      } else if (row.status === 'PENDING' && new Date(row.startTime) > new Date()) {
         actions += actionButton('cancel', id, 'Hủy kế hoạch');
       }
     }
     if (!active && admin()) actions += actionButton('restore', id, 'Khôi phục');
-    if (active && ['APPROVED', 'ACTIVE', 'COMPLETED'].includes(row.status)) {
-      actions += actionButton('track-uav', id, '🗺️ Xem lộ trình & UAV');
-    }
     if (staff()) {
-      if (active && ['APPROVED', 'ACTIVE', 'COMPLETED'].includes(row.status)) actions += actionButton('download-plan', id, 'Tải lộ trình đã duyệt');
+      if (active && ['APPROVED', 'ACTIVE', 'COMPLETED'].includes(row.status)) {
+        actions += actionButton('track-uav', id, '🗺️ Xem lộ trình & UAV');
+        actions += actionButton('download-plan', id, 'Tải lộ trình đã duyệt');
+      }
       actions += actionButton('integration', id, 'Xem chuyển dữ liệu');
     }
     const jsonBlock = staff()
@@ -351,6 +433,7 @@ async function load() {
   $('#pageInfo').textContent = `Trang ${result.totalPages ? result.page + 1 : 0}/${result.totalPages} · ${result.totalElements} bản ghi`;
   $('#previous').disabled = state.page === 0;
   $('#next').disabled = state.page + 1 >= result.totalPages;
+  ensureFlightLivePolling();
 }
 
 document.querySelectorAll('[data-auth]').forEach(button => button.addEventListener('click', () => {
@@ -693,9 +776,30 @@ $('#list').addEventListener('click', event => {
     const generation = state.generation;
     const row = state.rows.find(item => item.id === button.dataset.id), action = button.dataset.action;
     if (!row) return;
+    if (action === 'toggle-pause') {
+      const wasPaused = state.pausedFlights.has(row.id);
+      const commandType = wasPaused ? 'RESUME_MISSION' : 'HOLD_POSITION';
+      const resp = await fetch('http://127.0.0.1:8001/api/commands', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          uav_id: row.drone?.serialNumber || 'uav-1',
+          command_type: commandType,
+          parameters: { flight_plan_id: row.id }
+        })
+      });
+      if (!resp.ok) {
+        throw new Error('Không gửi được lệnh ' + commandType + ' tới mô phỏng Khối 2 (:8001).');
+      }
+      if (wasPaused) state.pausedFlights.delete(row.id);
+      else state.pausedFlights.add(row.id);
+      renderFlightRowsOnly();
+      notice(wasPaused ? 'Đã tiếp tục bay (Resume).' : 'Đã tạm dừng UAV tại chỗ (Pause).');
+      return;
+    }
     if (action === 'track-uav') {
       const opParam = state.me?.id ? `&operatorId=${encodeURIComponent(state.me.id)}` : '';
-      const embedUrl = `http://127.0.0.1:3000/?mode=user&planId=${encodeURIComponent(row.id)}${opParam}&embed=1`;
+      const embedUrl = `http://localhost:3000/?mode=user&planId=${encodeURIComponent(row.id)}${opParam}&embed=1`;
       $('#trackerTitle').textContent = `Theo dõi lộ trình & UAV · ${row.drone.serialNumber} (${routeName(row)})`;
       setTrackerFullscreen(false);
       $('#trackerFrame').src = embedUrl;
@@ -744,8 +848,28 @@ $('#list').addEventListener('click', event => {
     if (['delete', 'cancel', 'lock'].includes(action) && !confirm('Xác nhận ' + button.textContent.toLowerCase() + '?')) return;
     const path = '/' + state.tab + '/' + row.id;
     if (action === 'delete') await api(path, 'DELETE');
-    else if (action.startsWith('status:')) await api(path + '/status', 'PUT', {status: action.split(':')[1]});
-    else await api(path + '/' + action, 'PUT');
+    else if (action.startsWith('status:')) {
+      const nextStatus = action.split(':')[1];
+      await api(path + '/status', 'PUT', {status: nextStatus});
+      if (state.tab === 'flights' && nextStatus === 'ACTIVE') {
+        let waypoints = [];
+        try { waypoints = JSON.parse(row.trajectoryJson || '[]'); } catch {}
+        void fetch('http://127.0.0.1:8001/api/integration/flight-plans', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            eventType: 'flightplan.accepted',
+            flightPlan: {
+              flightId: row.id,
+              serialNumber: row.drone?.serialNumber,
+              status: 'ACTIVE',
+              waypoints,
+              performanceProfile: { maxSpeedMps: row.drone?.maxSpeed || 14 }
+            }
+          })
+        }).catch(() => {});
+      }
+    } else await api(path + '/' + action, 'PUT');
     await choices(); await load(); notice('Đã cập nhật.');
   }, button);
 });
