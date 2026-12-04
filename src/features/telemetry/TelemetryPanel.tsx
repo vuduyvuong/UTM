@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { formatCoordinates } from '../../utils/coordinates';
 import { formatUtcTime } from '../../utils/time';
+import { resolveCommandsUrl } from '../../utils/tunnelUrl';
 import { predictForwardPath } from '../../services/prediction/TrajectoryPredictor';
 import {
   computeFlightPlanSummary,
@@ -64,14 +65,7 @@ export const TelemetryPanel: React.FC = () => {
 
   const sendKhoi2Command = async (commandType: string, parameters: Record<string, unknown> = {}) => {
     if (!selectedUavId) return;
-    let cmdUrl = 'http://localhost:8001/api/commands';
-    try {
-      const parsed = new URL(wsUrl);
-      const proto = parsed.protocol === 'wss:' ? 'https:' : 'http:';
-      cmdUrl = `${proto}//${parsed.host}/api/commands`;
-    } catch {
-      // fallback default
-    }
+    const cmdUrl = resolveCommandsUrl(wsUrl);
     try {
       const res = await fetch(cmdUrl, {
         method: 'POST',

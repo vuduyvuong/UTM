@@ -16,6 +16,7 @@ import {
 } from '../services/dispatch/VuongOutboundService';
 import { DANANG_RESTRICTED_ZONES } from '../data/danangAirspace';
 import { MOCK_FLIGHT_PLANS } from '../data/mockScenarios';
+import { resolveCommandsUrl } from '../utils/tunnelUrl';
 
 export interface CameraTarget {
   latitude: number;
@@ -591,14 +592,7 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
       activeDataSource.applyTacticalManeuver(uavId, adjustment);
     } else if (store.mode === 'LIVE') {
       // Forward tactical adjustment command directly to Khối 2 PX4 simulator (:8001/api/commands)
-      let cmdUrl = 'http://localhost:8001/api/commands';
-      try {
-        const parsed = new URL(store.wsUrl);
-        const proto = parsed.protocol === 'wss:' ? 'https:' : 'http:';
-        cmdUrl = `${proto}//${parsed.host}/api/commands`;
-      } catch {
-        // fallback default
-      }
+      const cmdUrl = resolveCommandsUrl(store.wsUrl);
       let commandType: string | null = null;
       let parameters: Record<string, unknown> = {};
       if (adjustment.action_type === 'ALTITUDE_CHANGE') {
