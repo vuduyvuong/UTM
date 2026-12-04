@@ -65,6 +65,8 @@ public class MonitoringHttpClient {
         var request = HttpRequest.newBuilder(URI.create(endpoint)).timeout(Duration.ofSeconds(5))
                 .header("Content-Type", "application/json")
                 .header("X-UTM-Integration-Key", token)
+                .header("X-Pinggy-No-Screen", "true")
+                .header("ngrok-skip-browser-warning", "true")
                 .POST(HttpRequest.BodyPublishers.ofString(delivery.getPayloadJson())).build();
         var response = client.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
