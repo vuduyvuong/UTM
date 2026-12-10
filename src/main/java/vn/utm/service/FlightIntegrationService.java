@@ -192,6 +192,16 @@ public class FlightIntegrationService {
         plan.put("startTime", flight.getStartTime()); plan.put("endTime", flight.getEndTime());
         plan.put("status", flight.getStatus()); plan.put("reviewedAt", flight.getReviewedAt());
         plan.put("reviewedBy", flight.getReviewedBy()); plan.put("reviewNote", flight.getReviewNote());
+        if (flight.getCrewMember() != null) {
+            plan.put("crewMemberId", flight.getCrewMember().getId());
+            plan.put("crewMemberName", flight.getCrewMember().getFullName());
+        }
+        if (flight.getAssignedCertificateCode() != null) {
+            plan.put("assignedCertificateCode", flight.getAssignedCertificateCode());
+        }
+        if (flight.getAssignedCertificateType() != null) {
+            plan.put("assignedCertificateType", flight.getAssignedCertificateType());
+        }
         try { plan.put("waypoints", mapper.readTree(flight.getTrajectoryJson())); }
         catch (JsonProcessingException exception) { throw new IllegalArgumentException("Quỹ đạo kế hoạch không hợp lệ", exception); }
         envelope.put("flightPlan", plan);

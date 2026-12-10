@@ -18,4 +18,13 @@ public record BatchFlightRequest(
         @Schema(description = "Tên điểm đi; tọa độ là waypoint đầu")
         @NotBlank @Size(max = 255) String departureName,
         @Schema(description = "Tên điểm đến; tọa độ là waypoint cuối")
-        @NotBlank @Size(max = 255) String destinationName) {}
+        @NotBlank @Size(max = 255) String destinationName,
+        @Schema(description = "UUID nhân sự điều khiển (Crew) trực thuộc doanh nghiệp (tùy chọn)")
+        UUID crewMemberId,
+        @Schema(description = "Mã chứng chỉ gán cho chuyến bay (tùy chọn)")
+        @Size(max = 100) String certificateCode) {
+    public BatchFlightRequest(List<UUID> droneIds, Instant startTime, Instant endTime,
+                              String trajectoryJson, String departureName, String destinationName) {
+        this(droneIds, startTime, endTime, trajectoryJson, departureName, destinationName, null, null);
+    }
+}

@@ -24,7 +24,9 @@ public record GeozoneResponse(
         double maxAltitudeM,
         Instant effectiveFrom,
         Instant effectiveTo,
-        String description) {
+        String description,
+        UUID userId,
+        String createdByUsername) {
     public static GeozoneResponse from(Geozone z) {
         if (z == null) return null;
         return new GeozoneResponse(
@@ -33,6 +35,8 @@ public record GeozoneResponse(
                 z.getCode(), z.getName(), z.getZoneType(), z.getCategory(),
                 z.getCenterLat(), z.getCenterLng(), z.getRadiusMeters(),
                 z.getMinAltitudeM(), z.getMaxAltitudeM(),
-                z.getEffectiveFrom(), z.getEffectiveTo(), z.getDescription());
+                z.getEffectiveFrom(), z.getEffectiveTo(), z.getDescription(),
+                z.getUser() != null ? z.getUser().getId() : null,
+                z.getUser() != null ? z.getUser().getUsername() : null);
     }
 }

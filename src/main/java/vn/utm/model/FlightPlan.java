@@ -11,6 +11,12 @@ public class FlightPlan extends BaseEntity {
     private Drone drone;
     @ManyToOne(optional = false) @JoinColumn(name = "operator_id", nullable = false)
     private UserAccount operator;
+    @ManyToOne @JoinColumn(name = "crew_member_id")
+    private CrewMember crewMember;
+    @Column(length = 100)
+    private String assignedCertificateCode;
+    @Column(length = 50)
+    private String assignedCertificateType;
     @Column(nullable = false)
     @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.TIMESTAMP)
     private Instant startTime;
@@ -55,6 +61,12 @@ public class FlightPlan extends BaseEntity {
     public void setDrone(Drone drone) { this.drone = drone; }
     public UserAccount getOperator() { return operator; }
     public void setOperator(UserAccount operator) { this.operator = operator; }
+    public CrewMember getCrewMember() { return crewMember; }
+    public void setCrewMember(CrewMember crewMember) { this.crewMember = crewMember; }
+    public String getAssignedCertificateCode() { return assignedCertificateCode; }
+    public void setAssignedCertificateCode(String assignedCertificateCode) { this.assignedCertificateCode = assignedCertificateCode; }
+    public String getAssignedCertificateType() { return assignedCertificateType; }
+    public void setAssignedCertificateType(String assignedCertificateType) { this.assignedCertificateType = assignedCertificateType; }
     public Instant getStartTime() { return startTime; }
     public void setStartTime(Instant startTime) { this.startTime = startTime; }
     public Instant getEndTime() { return endTime; }

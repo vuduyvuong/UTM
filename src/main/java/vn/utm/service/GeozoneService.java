@@ -113,6 +113,7 @@ public class GeozoneService {
         zone.setEffectiveFrom(request.effectiveFrom());
         zone.setEffectiveTo(request.effectiveTo());
         zone.setDescription(request.description() == null || request.description().isBlank() ? null : request.description().trim());
+        if (zone.getUser() == null) zone.setUser(actor);
         zone.recordActor(actor.getId());
         geozones.save(zone);
         log(actor, "GEOZONE_SAVE", zone.getCode() + ":" + zone.getZoneType());

@@ -602,4 +602,79 @@ class UtmApplicationTests {
         mvc.perform(get("/api/flights/export.csv").session(manager)).andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("flight_id,serial_number")));
     }
+
+    @Test void geozoneLinksUserForeignKeyAndBusinessCrewCertificateIntegratesWithBlocks2And4() throws Exception {
+        MockHttpSession manager = staff("MANAGER");
+        MockHttpSession admin = staff("ADMIN");
+        Account individual = register();
+
+        // 1. Geozone FK -> users.id
+        Map<String, Object> zoneReq = new HashMap<>(Map.of(
+                "code", "FK-ZONE-" + UUID.randomUUID().toString().substring(0, 6),
+                "name", "Vùng kiểm tra FK User",
+                "zoneType", "RESTRICTED",
+                "category", "STATIC",
+                "centerLat", 16.05,
+                "centerLng", 108.20,
+                "radiusMeters", 300.0));
+        mvc.perform(post("/api/geozones").session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(zoneReq))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.userId").isNotEmpty())
+                .andExpect(jsonPath("$.createdByUsername").isNotEmpty());
+
+        // 2. Individual cannot create Crew; Business can CRUD Crew
+        Map<String, Object> crewReq = new HashMap<>(Map.of(
+                "fullName", "Nguyễn Phi Công",
+                "phone", "0909123456",
+                "email", "pilot@company.vn",
+                "certificateCode", "CERT-BVLOS-2026",
+                "certificateType", "BVLOS"));
+        mvc.perform(post("/api/crew").session(individual.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(crewReq))).andExpect(status().isBadRequest());
+
+        Map<String, Object> regReq = businessRegistration();
+        MvcResult regRes = mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(regReq))).andExpect(status().isCreated()).andReturn();
+        String bizId = mapper.readTree(regRes.getResponse().getContentAsString()).get("id").asText();
+        Account business = new Account(bizId, regReq.get("username").toString(),
+                (MockHttpSession) regRes.getRequest().getSession(false));
+
+        MvcResult createdCrew = mvc.perform(post("/api/crew").session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(crewReq))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.fullName").value("Nguyễn Phi Công"))
+                .andExpect(jsonPath("$.certificateCode").value("CERT-BVLOS-2026"))
+                .andExpect(jsonPath("$.certificateType").value("BVLOS")).andReturn();
+        String crewId = mapper.readTree(createdCrew.getResponse().getContentAsString()).get("id").asText();
+
+        mvc.perform(get("/api/crew").session(business.session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        // 3. Submit flight assigning Crew + certificate and verify Khối 2 (SIMULATION) & Khối 4 (MONITORING) integration
+        String droneId = createDrone(business);
+        Map<String, Object> flightBody = new HashMap<>(plan(droneId));
+        flightBody.put("crewMemberId", crewId);
+        MvcResult submitted = mvc.perform(post("/api/flights").session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(flightBody))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.crewMemberId").value(crewId))
+                .andExpect(jsonPath("$.crewMemberName").value("Nguyễn Phi Công"))
+                .andExpect(jsonPath("$.assignedCertificateCode").value("CERT-BVLOS-2026"))
+                .andExpect(jsonPath("$.assignedCertificateType").value("BVLOS")).andReturn();
+        String flightId = mapper.readTree(submitted.getResponse().getContentAsString()).get("id").asText();
+
+        mvc.perform(put("/api/flights/{id}/status", flightId).session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk());
+
+        // Verify Khối 2 & Khối 4 outbox deliveries are both MOCK_DELIVERED
+        mvc.perform(get("/api/flights/{id}/integration", flightId).session(business.session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[*].target", org.hamcrest.Matchers.containsInAnyOrder("SIMULATION", "MONITORING")))
+                .andExpect(jsonPath("$[*].status", org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("MOCK_DELIVERED"))));
+
+        // Verify accepted-plan payload for Khối 2/4 includes crew & certificate info
+        mvc.perform(get("/api/flights/{id}/accepted-plan", flightId).session(business.session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.flightPlan.crewMemberId").value(crewId))
+                .andExpect(jsonPath("$.flightPlan.assignedCertificateCode").value("CERT-BVLOS-2026"));
+    }
 }

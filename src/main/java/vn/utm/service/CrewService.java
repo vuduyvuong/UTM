@@ -1,0 +1,144 @@
+package vn.utm.service;
+
+import java.util.*;
+import org.springframework.data.domain.*;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import vn.utm.common.enums.AccountType;
+import vn.utm.dto.request.CrewMemberRequest;
+import vn.utm.dto.response.PageResponse;
+import vn.utm.model.*;
+import vn.utm.repository.*;
+
+@Service
+@Transactional
+public class CrewService {
+    private final CrewMemberRepository crew;
+    private final SystemLogRepository logs;
+    private final AuthService auth;
+
+    public CrewService(CrewMemberRepository crew, SystemLogRepository logs, AuthService auth) {
+        this.crew = crew;
+        this.logs = logs;
+        this.auth = auth;
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<CrewMember> list(Map<String, String> params, UUID operatorId, UserAccount actor) {
+        if (operatorId != null) auth.requireOwner(operatorId, actor);
+        int page = Integer.parseInt(params.getOrDefault("page", "0"));
+        int size = Integer.parseInt(params.getOrDefault("size", "10"));
+        if (page < 0 || size < 1 || size > 100) throw new IllegalArgumentException("page >= 0, size từ 1 đến 100");
+        boolean enabled = !params.containsKey("isActive") || parseBool(params.get("isActive"), "isActive");
+        String[] sort = params.getOrDefault("sort", "created_at,desc").split(",", -1);
+        String field = switch (sort[0]) {
+            case "created_at" -> "createdAt";
+            case "updated_at" -> "updatedAt";
+            case "full_name" -> "fullName";
+            default -> sort[0];
+        };
+        if (!Set.of("createdAt", "updatedAt", "fullName").contains(field) || sort.length > 2)
+            throw new IllegalArgumentException("Trường sắp xếp không hợp lệ");
+        Sort.Direction direction = sort.length == 2 ? Sort.Direction.fromString(sort[1]) : Sort.Direction.ASC;
+        Pageable pageable = PageRequest.of(page, size, Sort.by(direction, field).and(Sort.by("id")));
+
+        Specification<CrewMember> spec = (root, query, cb) -> enabled
+                ? cb.and(cb.isTrue(root.get("active")), cb.isNull(root.get("deletedAt")))
+                : cb.isFalse(root.get("active"));
+
+        UUID scopedOperatorId = auth.isStaff(actor) ? operatorId : actor.getId();
+        if (scopedOperatorId != null) {
+            spec = spec.and((root, query, cb) -> cb.equal(root.get("operator").get("id"), scopedOperatorId));
+        }
+        String keyword = params.get("keyword");
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().toLowerCase(Locale.ROOT) + "%";
+            spec = spec.and((root, query, cb) -> cb.or(
+                    cb.like(cb.lower(root.get("fullName")), like),
+                    cb.like(cb.lower(cb.coalesce(root.get("certificateCode"), "")), like),
+                    cb.like(cb.lower(cb.coalesce(root.get("email"), "")), like)));
+        }
+        return PageResponse.from(crew.findAll(spec, pageable));
+    }
+
+    @Transactional(readOnly = true)
+    public CrewMember get(UUID id, UserAccount actor) {
+        CrewMember member = crew.findById(id)
+                .orElseThrow(() -> new NoSuchElementException("Không tìm thấy nhân sự điều khiển drone"));
+        auth.requireOwner(member.getOperator().getId(), actor);
+        return member;
+    }
+
+    public CrewMember create(CrewMemberRequest request, UserAccount actor) {
+        requireBusinessOperator(actor);
+        CrewMember member = new CrewMember();
+        member.setOperator(actor);
+        apply(member, request);
+        member.recordActor(actor.getId());
+        crew.save(member);
+        log(actor, "CREW_CREATE", member.getFullName());
+        return member;
+    }
+
+    public CrewMember update(UUID id, CrewMemberRequest request, UserAccount actor) {
+        requireBusinessOperator(actor);
+        CrewMember member = get(id, actor);
+        if (!member.isActive() || member.getDeletedAt() != null)
+            throw new NoSuchElementException("Nhân sự đã ngừng hoạt động");
+        apply(member, request);
+        member.recordActor(actor.getId());
+        log(actor, "CREW_UPDATE", member.getId().toString());
+        return member;
+    }
+
+    public CrewMember changeActive(UUID id, boolean restore, UserAccount actor) {
+        requireBusinessOperator(actor);
+        CrewMember member = get(id, actor);
+        if (restore) {
+            member.restore(actor.getId());
+        } else {
+            if (!member.isActive() || member.getDeletedAt() != null)
+                throw new NoSuchElementException("Nhân sự không còn hoạt động");
+            member.softDelete(actor.getId());
+        }
+        log(actor, restore ? "CREW_RESTORE" : "CREW_DELETE", member.getId().toString());
+        return member;
+    }
+
+    private void requireBusinessOperator(UserAccount actor) {
+        auth.requireOperator(actor);
+        if (actor.getAccountType() != AccountType.BUSINESS) {
+            throw new IllegalArgumentException("Chỉ tài khoản Doanh nghiệp (BUSINESS) mới được quản lý danh sách Crew");
+        }
+    }
+
+    private void apply(CrewMember member, CrewMemberRequest request) {
+        member.setFullName(request.fullName().trim());
+        member.setPhone(trimToNull(request.phone()));
+        member.setEmail(trimToNull(request.email()));
+        member.setIdentityNumber(trimToNull(request.identityNumber()));
+        member.setCertificateCode(trimToNull(request.certificateCode()));
+        String certType = trimToNull(request.certificateType());
+        member.setCertificateType(certType == null ? null : certType.toUpperCase(Locale.ROOT));
+        member.setCertificateExpiry(request.certificateExpiry());
+    }
+
+    private String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private boolean parseBool(String value, String name) {
+        if (!Set.of("true", "false").contains(value)) throw new IllegalArgumentException(name + " phải là true/false");
+        return Boolean.parseBoolean(value);
+    }
+
+    private void log(UserAccount actor, String action, String details) {
+        SystemLog entry = new SystemLog();
+        entry.setUser(actor);
+        entry.setActionType(action);
+        entry.setDetails(details);
+        entry.recordActor(actor.getId());
+        logs.save(entry);
+    }
+}

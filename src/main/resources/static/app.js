@@ -1,22 +1,25 @@
 'use strict';
 
 const $ = selector => document.querySelector(selector);
-const state = {me: null, tab: 'drones', page: 0, rows: [], totalPages: 0, review: null, generation: 0, loadId: 0, myDroneSerials: new Set(), pausedFlights: new Set(), completedFlights: new Set()};
+const state = {me: null, tab: 'drones', page: 0, rows: [], totalPages: 0, review: null, generation: 0, loadId: 0, myDroneSerials: new Set(), myCrew: [], pausedFlights: new Set(), completedFlights: new Set()};
 let monitoringFeedTimer = null;
 let flightLivePollTimer = null;
 const staff = () => ['ADMIN', 'MANAGER'].includes(state.me?.role);
 const admin = () => state.me?.role === 'ADMIN';
 const manager = () => state.me?.role === 'MANAGER';
 const operator = () => state.me?.role === 'OPERATOR';
+const businessOperator = () => operator() && state.me?.accountType === 'BUSINESS';
+const canViewCrew = () => staff() || businessOperator();
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const notice = (message, isError = false) => {
   const el = $('#notice');
   el.textContent = message;
   el.classList.toggle('notice-error', Boolean(message && isError));
 };
-const titles = {drones: 'Phương tiện', flights: 'Kế hoạch bay', geozones: 'Vùng cấm bay', monitoring: 'Giám sát chuyến bay', users: 'Người dùng', roles: 'Vai trò', logs: 'Nhật ký hệ thống', integrations: 'Tích hợp'};
+const titles = {drones: 'Phương tiện', crew: 'Nhân sự Crew', flights: 'Kế hoạch bay', geozones: 'Vùng cấm bay', monitoring: 'Giám sát chuyến bay', users: 'Người dùng', roles: 'Vai trò', logs: 'Nhật ký hệ thống', integrations: 'Tích hợp'};
 const descriptions = {
   drones: 'Khai báo hồ sơ UAV trước khi lập kế hoạch bay.',
+  crew: 'Quản lý danh sách người điều khiển drone và chứng chỉ cơ bản của Doanh nghiệp.',
   flights: 'Nộp quỹ đạo 4D và theo dõi trạng thái phê duyệt.',
   geozones: 'Tra cứu và quản lý vùng cấm bay (NFZ/Restricted) và hạn chế động (UVR/TFR).',
   monitoring: 'Theo dõi vị trí UAV trực tiếp, dự đoán 12s tới và hành lang bay nhận từ Khối 4 (Nhật Anh).',
@@ -164,6 +167,8 @@ async function enter(me) {
   document.querySelectorAll('[data-admin]').forEach(element => element.hidden = !admin());
   document.querySelectorAll('[data-manager]').forEach(element => element.hidden = !manager());
   document.querySelectorAll('[data-operator]').forEach(element => element.hidden = !operator());
+  document.querySelectorAll('[data-crew]').forEach(element => element.hidden = !canViewCrew());
+  document.querySelectorAll('[data-business-operator]').forEach(element => element.hidden = !businessOperator());
   $('#droneFormCard').hidden = !operator();
   $('#droneFormTitle').textContent = operator() ? 'Khai báo phương tiện' : 'Cập nhật hồ sơ phương tiện';
   $('#droneReset').textContent = operator() ? 'Nhập mới' : 'Hủy chỉnh sửa';
@@ -197,6 +202,20 @@ async function choices() {
   $('#droneSelect').innerHTML = drones.map(drone =>
     `<option value="${escape(drone.id)}"${(selectedDrones.has(drone.id) || autoSelectSingle) ? ' selected' : ''}>${escape(drone.serialNumber)} · ${escape(droneTypes[drone.droneType] || 'Chưa khai báo loại')} · ${escape(drone.model)}</option>`).join('');
   updateUavCount();
+  if (businessOperator()) {
+    const selectedCrew = $('#crewSelect') ? $('#crewSelect').value : '';
+    const crewList = await allPages('/crew');
+    if (generation !== state.generation) return;
+    state.myCrew = crewList;
+    if ($('#crewSelect')) {
+      $('#crewSelect').innerHTML = '<option value="">-- Chọn phi công trực thuộc (tùy chọn) --</option>' + crewList.map(member =>
+        `<option value="${escape(member.id)}">${escape(member.fullName)}${member.certificateType ? ' · ' + escape(member.certificateType) : ''}${member.certificateCode ? ' (' + escape(member.certificateCode) + ')' : ''}</option>`).join('');
+      if (selectedCrew && crewList.some(m => m.id === selectedCrew)) $('#crewSelect').value = selectedCrew;
+    }
+  } else {
+    state.myCrew = [];
+    if ($('#crewSelect')) $('#crewSelect').innerHTML = '<option value="">-- Chọn phi công trực thuộc (tùy chọn) --</option>';
+  }
   if (admin()) {
     const selectedRole = $('#roleSelect').value;
     const roles = await allPages('/roles');
@@ -207,7 +226,7 @@ async function choices() {
 }
 
 async function tab(name) {
-  if ((['users', 'integrations'].includes(name) && !staff()) || (name === 'roles' && !admin())) return;
+  if ((['users', 'integrations'].includes(name) && !staff()) || (name === 'roles' && !admin()) || (name === 'crew' && !canViewCrew())) return;
   state.tab = name;
   state.page = 0;
   state.rows = [];
@@ -231,8 +250,8 @@ async function tab(name) {
     ? (admin() ? 'Xét duyệt, từ chối hoặc thu hồi phép bay.' : 'Theo dõi toàn bộ kế hoạch bay để hậu kiểm và xuất báo cáo.')
     : name === 'drones' && staff() ? 'Tra cứu toàn bộ UAV trong hệ thống.' : descriptions[name];
   $('#listTitle').textContent = 'Danh sách ' + (name === 'logs' && operator() ? 'lịch sử của tôi' : titles[name].toLowerCase());
-  $('#keyword').hidden = !['drones', 'geozones', 'users', 'logs'].includes(name);
-  $('#keyword').placeholder = {drones: 'Tìm số sê-ri', geozones: 'Tìm mã vùng hoặc tên vùng', users: 'Tên đăng nhập, họ tên hoặc email', logs: 'Mã hành động, ví dụ FLIGHT_SUBMIT'}[name] || '';
+  $('#keyword').hidden = !['drones', 'crew', 'geozones', 'users', 'logs'].includes(name);
+  $('#keyword').placeholder = {drones: 'Tìm số sê-ri', crew: 'Tìm tên phi công, email hoặc mã chứng chỉ', geozones: 'Tìm mã vùng hoặc tên vùng', users: 'Tên đăng nhập, họ tên hoặc email', logs: 'Mã hành động, ví dụ FLIGHT_SUBMIT'}[name] || '';
   stopMonitoringFeedPolling();
   if (name === 'monitoring') {
     const scopeEl = $('#monitoringScopeNote');
@@ -368,7 +387,19 @@ function renderRow(row) {
     const jsonBlock = staff()
       ? `<details><summary>JSON quỹ đạo 4D</summary><pre>${escape(prettyJson(row.trajectoryJson))}</pre></details>`
       : '';
-    return `<td>${escape(row.drone.serialNumber)}${detail}<small>${escape(row.operator.companyName || row.operator.fullName)}</small>${row.submissionId ? `<small>Đợt gửi ${escape(row.submissionId)} · ${escape(row.uavCount)} UAV, duyệt riêng từng UAV</small>` : ''}</td><td><b>${escape(routeName(row))}</b><small>Cất cánh ${escape(formatTime(row.startTime))}</small><small>Hạ cánh ${escape(formatTime(row.endTime))}</small></td><td><span class="badge ${row.status}">${labels[row.status]}</span>${row.reviewedAt ? `<small>Xét duyệt ${escape(formatTime(row.reviewedAt))}</small>` : ''}${row.reviewedBy ? `<small>Người xét duyệt: ${escape(row.reviewedBy)}</small>` : ''}${row.reviewNote ? `<p class="review-note">${escape(row.reviewNote)}</p>` : ''}<details><summary>Xem lộ trình · ${escape(row.altitudeReference || 'AMSL')}</summary>${routePreview(row)}${jsonBlock}</details></td><td>${actions}</td>`;
+    const crewNote = (row.crewMemberName || row.assignedCertificateCode)
+      ? `<small>Phi công: ${escape(row.crewMemberName || '—')}${row.assignedCertificateCode ? ' · Chứng chỉ: ' + escape(row.assignedCertificateCode) + (row.assignedCertificateType ? ' (' + escape(row.assignedCertificateType) + ')' : '') : ''}</small>`
+      : '';
+    return `<td>${escape(row.drone.serialNumber)}${detail}<small>${escape(row.operator.companyName || row.operator.fullName)}</small>${crewNote}${row.submissionId ? `<small>Đợt gửi ${escape(row.submissionId)} · ${escape(row.uavCount)} UAV, duyệt riêng từng UAV</small>` : ''}</td><td><b>${escape(routeName(row))}</b><small>Cất cánh ${escape(formatTime(row.startTime))}</small><small>Hạ cánh ${escape(formatTime(row.endTime))}</small></td><td><span class="badge ${row.status}">${labels[row.status]}</span>${row.reviewedAt ? `<small>Xét duyệt ${escape(formatTime(row.reviewedAt))}</small>` : ''}${row.reviewedBy ? `<small>Người xét duyệt: ${escape(row.reviewedBy)}</small>` : ''}${row.reviewNote ? `<p class="review-note">${escape(row.reviewNote)}</p>` : ''}<details><summary>Xem lộ trình · ${escape(row.altitudeReference || 'AMSL')}</summary>${routePreview(row)}${jsonBlock}</details></td><td>${actions}</td>`;
+  }
+  if (state.tab === 'crew') {
+    const actions = businessOperator()
+      ? (active ? actionButton('edit', id, 'Sửa') + actionButton('delete', id, 'Xóa mềm') : actionButton('restore', id, 'Khôi phục'))
+      : '<small>Chỉ xem (R)</small>';
+    const certBadge = row.certificateType ? `<span class="badge APPROVED">${escape(row.certificateType)}</span> ` : '';
+    const certInfo = row.certificateCode ? `<b>${escape(row.certificateCode)}</b>` : '<small>Chưa khai báo mã</small>';
+    const expiryInfo = row.certificateExpiry ? `<small>Hết hạn: ${escape(row.certificateExpiry)}</small>` : '';
+    return `<td><b>${escape(row.fullName)}</b>${detail}${row.identityNumber ? `<small>CCCD: ${escape(row.identityNumber)}</small>` : ''}${staff() && row.operatorName ? `<small>Doanh nghiệp: ${escape(row.operatorName)}</small>` : ''}</td><td>${escape(row.phone || '—')}<small>${escape(row.email || '')}</small></td><td>${certBadge}${certInfo}${expiryInfo}</td><td>${actions}</td>`;
   }
   if (state.tab === 'geozones') {
     const zoneClass = row.zoneType === 'NFZ' ? 'REJECTED' : row.zoneType === 'TFR_UVR' ? 'FAILED' : 'PENDING';
@@ -402,7 +433,7 @@ async function load() {
   let path = '/' + (requestedTab === 'logs' && !staff() ? 'logs/my' : requestedTab);
   const keyword = $('#keyword').value.trim();
   if (keyword && requestedTab === 'drones') { path += '/search'; params.set('serialNumber', keyword); }
-  if (keyword && (requestedTab === 'users' || requestedTab === 'geozones')) params.set('keyword', keyword);
+  if (keyword && (requestedTab === 'users' || requestedTab === 'geozones' || requestedTab === 'crew')) params.set('keyword', keyword);
   if (requestedTab === 'users' && $('#lockedFilter').value) params.set('isLocked', $('#lockedFilter').value);
   if (requestedTab === 'flights' && $('#flightFilter').value === 'approved') path += '/active-or-approved';
   if (requestedTab === 'flights' && $('#flightFilter').value && $('#flightFilter').value !== 'approved') params.set('status', $('#flightFilter').value);
@@ -422,6 +453,7 @@ async function load() {
   state.totalPages = result.totalPages;
   const headings = {
     drones: ['Số sê-ri', 'Phương tiện / Chủ sở hữu', 'Thông số', 'Thao tác'],
+    crew: ['Họ tên / Doanh nghiệp', 'Liên hệ', 'Chứng chỉ cơ bản', 'Thao tác'],
     flights: ['Phương tiện / Người vận hành', 'Lộ trình / Thời gian', 'Trạng thái / Kết quả duyệt', 'Thao tác'],
     geozones: ['Mã vùng / Loại', 'Tên & Mô tả vùng', 'Tâm / Bán kính / Trần bay', 'Thao tác'],
     users: ['Tên đăng nhập', 'Người dùng', 'Vai trò / Trạng thái', 'Thao tác'],
@@ -475,12 +507,16 @@ document.querySelectorAll('[data-reset]').forEach(button => button.onclick = () 
   if (button.dataset.reset === 'droneForm' && !operator()) $('#droneFormCard').hidden = true;
 });
 
-for (const [name, path] of [['drone', 'drones'], ['user', 'users'], ['role', 'roles'], ['geozone', 'geozones']]) $('#' + name + 'Form').addEventListener('submit', event => {
+for (const [name, path] of [['drone', 'drones'], ['crew', 'crew'], ['user', 'users'], ['role', 'roles'], ['geozone', 'geozones']]) $('#' + name + 'Form').addEventListener('submit', event => {
   event.preventDefault();
   const form = event.currentTarget;
   run(async () => {
     const data = formData(form), id = data.id;
     delete data.id;
+    if (name === 'crew') {
+      if (!data.certificateExpiry) delete data.certificateExpiry;
+      if (!data.certificateType) delete data.certificateType;
+    }
     if (name === 'drone') {
       data.maxFlightTime = Number(data.maxFlightTime); data.maxSpeed = Number(data.maxSpeed);
       if (!droneTypes[data.droneType]) throw new Error('Vui lòng chọn loại UAV.');
@@ -515,6 +551,14 @@ function updateUavCount() {
   $('#uavCount').textContent = `Đã chọn ${$('#droneSelect').selectedOptions.length} UAV`;
 }
 $('#droneSelect').onchange = updateUavCount;
+if ($('#crewSelect')) {
+  $('#crewSelect').onchange = () => {
+    const selected = state.myCrew.find(m => m.id === $('#crewSelect').value);
+    if (selected && selected.certificateCode && $('#flightCertCode')) {
+      $('#flightCertCode').value = selected.certificateCode;
+    }
+  };
+}
 
 function formatLocalDateTime(date) {
   const utc7 = new Date(date.getTime() + 7 * 60 * 60 * 1000);
@@ -751,6 +795,9 @@ $('#flightForm').addEventListener('submit', event => {
     data.startTime = startUtc;
     data.endTime = endUtc;
     data.trajectoryJson = JSON.stringify(cleanPoints);
+    if (!data.crewMemberId) delete data.crewMemberId;
+    if (!String(data.certificateCode || '').trim()) delete data.certificateCode;
+    else data.certificateCode = String(data.certificateCode).trim();
 
     try {
       const flights = await api('/flights/batch', 'POST', data);
@@ -834,7 +881,7 @@ $('#list').addEventListener('click', event => {
       $('#reviewForm').reset(); $('#reviewDialog').showModal(); return;
     }
     if (action === 'edit') {
-      const form = $('#' + {drones: 'drone', users: 'user', roles: 'role', geozones: 'geozone'}[state.tab] + 'Form');
+      const form = $('#' + {drones: 'drone', crew: 'crew', users: 'user', roles: 'role', geozones: 'geozone'}[state.tab] + 'Form');
       const values = {...row, roleId: row.role?.id};
       if (state.tab === 'geozones') {
         values.effectiveFrom = row.effectiveFrom ? formatLocalDateTime(new Date(row.effectiveFrom)) : '';

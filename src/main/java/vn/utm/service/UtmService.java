@@ -3,6 +3,7 @@ package vn.utm.service;
 import com.fasterxml.jackson.databind.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import vn.utm.common.enums.AccountType;
 import vn.utm.common.enums.FlightStatus;
 import vn.utm.dto.request.*;
 import vn.utm.model.*;
@@ -18,17 +19,18 @@ public class UtmService {
     private final RoleRepository roles;
     private final DroneRepository drones;
     private final FlightPlanRepository flights;
+    private final CrewMemberRepository crewMembers;
     private final SystemLogRepository logs;
     private final AuthService auth;
     private final ObjectMapper mapper;
     private final FlightIntegrationService integration;
 
     public UtmService(UserAccountRepository users, RoleRepository roles, DroneRepository drones,
-                      FlightPlanRepository flights, SystemLogRepository logs, AuthService auth, ObjectMapper mapper,
-                      FlightIntegrationService integration) {
+                      FlightPlanRepository flights, CrewMemberRepository crewMembers, SystemLogRepository logs,
+                      AuthService auth, ObjectMapper mapper, FlightIntegrationService integration) {
         this.users = users; this.roles = roles; this.drones = drones;
-        this.flights = flights; this.logs = logs; this.auth = auth; this.mapper = mapper;
-        this.integration = integration;
+        this.flights = flights; this.crewMembers = crewMembers; this.logs = logs; this.auth = auth;
+        this.mapper = mapper; this.integration = integration;
     }
 
     private <T extends BaseEntity> T live(T entity) {
@@ -179,11 +181,13 @@ public class UtmService {
         List<UUID> ids = request.droneIds().stream().sorted().toList();
         List<FlightPlan> result = new ArrayList<>();
         FlightRequestDto common = new FlightRequestDto(ids.getFirst(), request.startTime(), request.endTime(),
-                request.trajectoryJson(), request.departureName(), request.destinationName());
+                request.trajectoryJson(), request.departureName(), request.destinationName(),
+                request.crewMemberId(), request.certificateCode());
         validateTrajectory(common);
         for (UUID id : ids) {
             result.add(saveFlight(new FlightRequestDto(id, request.startTime(), request.endTime(),
-                    request.trajectoryJson(), request.departureName(), request.destinationName()),
+                    request.trajectoryJson(), request.departureName(), request.destinationName(),
+                    request.crewMemberId(), request.certificateCode()),
                     actor, submissionId, ids.size()));
         }
         return result;
@@ -203,6 +207,24 @@ public class UtmService {
             throw new IllegalArgumentException("UAV " + drone.getSerialNumber() + " đã có kế hoạch trùng thời gian");
         FlightPlan flight = new FlightPlan();
         flight.setDrone(drone); flight.setOperator(actor); flight.setStartTime(request.startTime());
+        if (request.crewMemberId() != null) {
+            if (actor.getAccountType() != AccountType.BUSINESS) {
+                throw new IllegalArgumentException("Chỉ tài khoản Doanh nghiệp mới gán nhân sự Crew cho chuyến bay");
+            }
+            CrewMember member = live(crewMembers.findById(request.crewMemberId())
+                    .orElseThrow(() -> new NoSuchElementException("Không tìm thấy nhân sự Crew")));
+            if (!member.getOperator().getId().equals(actor.getId())) auth.deny();
+            if (member.getCertificateExpiry() != null
+                    && member.getCertificateExpiry().isBefore(LocalDate.now(ZoneOffset.UTC))) {
+                throw new IllegalArgumentException("Chứng chỉ của nhân sự Crew đã hết hạn");
+            }
+            flight.setCrewMember(member);
+            String certCode = trimToNull(request.certificateCode());
+            flight.setAssignedCertificateCode(certCode != null ? certCode : member.getCertificateCode());
+            flight.setAssignedCertificateType(member.getCertificateType());
+        } else if (trimToNull(request.certificateCode()) != null) {
+            flight.setAssignedCertificateCode(trimToNull(request.certificateCode()));
+        }
         flight.setSubmissionId(submissionId); flight.setUavCount(uavCount);
         flight.setDepartureName(trimToNull(request.departureName()));
         flight.setDestinationName(trimToNull(request.destinationName()));

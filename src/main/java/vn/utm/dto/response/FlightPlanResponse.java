@@ -25,7 +25,11 @@ public record FlightPlanResponse(
         String altitudeReference,
         Instant reviewedAt,
         UUID reviewedBy,
-        String reviewNote) {
+        String reviewNote,
+        UUID crewMemberId,
+        String crewMemberName,
+        String assignedCertificateCode,
+        String assignedCertificateType) {
     public static FlightPlanResponse from(FlightPlan entity) {
         if (entity == null) return null;
         return new FlightPlanResponse(
@@ -44,6 +48,10 @@ public record FlightPlanResponse(
                 entity.getTrajectoryJson(),
                 entity.getStatus(), entity.getSubmissionId(), entity.getUavCount(),
                 entity.getDepartureName(), entity.getDestinationName(), entity.getAltitudeReference(),
-                entity.getReviewedAt(), entity.getReviewedBy(), entity.getReviewNote());
+                entity.getReviewedAt(), entity.getReviewedBy(), entity.getReviewNote(),
+                entity.getCrewMember() != null ? entity.getCrewMember().getId() : null,
+                entity.getCrewMember() != null ? entity.getCrewMember().getFullName() : null,
+                entity.getAssignedCertificateCode(),
+                entity.getAssignedCertificateType());
     }
 }

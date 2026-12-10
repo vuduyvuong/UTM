@@ -85,6 +85,7 @@
     <a class="brand" href="#"><span class="brand-icon"><svg viewBox="0 0 40 40"><path d="M7 25c5-8 11-11 26-12-6 3-10 6-13 10l8 3-4 3-8-2-5 5-4-1 2-6H7Z"/></svg></span><span><strong>SkyPermit</strong><small>UTM REGISTRATION</small></span></a>
     <nav id="nav">
       <button class="nav-item active" data-tab="drones">◎ Phương tiện</button>
+      <button class="nav-item" data-tab="crew" data-crew hidden>👥 Nhân sự Crew</button>
       <button class="nav-item" data-tab="flights">↗ Kế hoạch bay</button>
       <button class="nav-item" data-tab="geozones">⛔ Vùng cấm bay</button>
       <button class="nav-item" data-tab="monitoring">📡 Giám sát bay</button>
@@ -115,6 +116,27 @@
         </form>
       </div>
     </section>
+    <section id="crewPanel" hidden>
+      <div class="portal-card" id="crewFormCard" data-business-operator hidden>
+        <h2>Quản lý người điều khiển drone (Crew)</h2>
+        <form id="crewForm"><input name="id" type="hidden">
+          <div class="portal-grid">
+            <label>Họ và tên phi công<input name="fullName" maxlength="100" required placeholder="Ví dụ: Nguyễn Văn A"></label>
+            <label>Số điện thoại<input name="phone" maxlength="20" placeholder="0901234567"></label>
+            <label>Email<input name="email" type="email" maxlength="100" placeholder="pilot@company.vn"></label>
+            <label>Số CCCD/CMND<input name="identityNumber" maxlength="50" placeholder="079099001234"></label>
+            <label>Mã chứng chỉ cơ bản<input name="certificateCode" maxlength="100" placeholder="Ví dụ: CERT-BVLOS-2026"></label>
+            <label>Loại chứng chỉ<select name="certificateType"><option value="">-- Chọn loại (tùy chọn) --</option><option value="RPIC">RPIC · Bằng lái cơ bản</option><option value="VLOS">VLOS · Trong tầm nhìn</option><option value="BVLOS">BVLOS · Ngoài tầm nhìn</option><option value="NIGHT_OPS">NIGHT_OPS · Bay ban đêm</option><option value="HEAVY_UAV">HEAVY_UAV · UAV tải trọng lớn</option></select></label>
+            <label>Ngày hết hạn chứng chỉ<input name="certificateExpiry" type="date"></label>
+          </div>
+          <div class="portal-actions"><button class="primary">Lưu nhân sự Crew</button><button type="button" data-reset="crewForm">Nhập mới</button></div>
+        </form>
+      </div>
+      <div class="portal-card" id="crewStaffCard" data-staff hidden>
+        <h2>Danh sách nhân sự điều khiển (Crew)</h2>
+        <p class="muted">ADMIN/MANAGER tra cứu danh sách phi công trực thuộc các Operator Doanh nghiệp và thông tin chứng chỉ cơ bản đã khai báo.</p>
+      </div>
+    </section>
     <section id="flightsPanel" hidden>
       <div class="portal-card" id="flightSubmitCard" data-operator><h2>Nộp kế hoạch bay</h2>
         <form id="flightForm" novalidate>
@@ -125,6 +147,10 @@
             <label>Điểm đến<input name="destinationName" maxlength="255" required placeholder="Ví dụ: Bãi đáp B, Đà Nẵng"></label>
             <label>Cất cánh dự kiến (UTC+7)<input name="startTime" type="datetime-local" required></label>
             <label>Hạ cánh dự kiến (UTC+7)<input name="endTime" type="datetime-local" required></label>
+          </div>
+          <div class="portal-grid" id="flightCrewFields" data-business-operator hidden>
+            <label>Người điều khiển (Crew)<select name="crewMemberId" id="crewSelect"><option value="">-- Chọn phi công trực thuộc (tùy chọn) --</option></select><small>Chỉ hiển thị nhân sự Crew đang hoạt động của doanh nghiệp.</small></label>
+            <label>Mã chứng chỉ áp dụng<input name="certificateCode" id="flightCertCode" maxlength="100" placeholder="Tự động điền theo Crew hoặc nhập mã chứng chỉ"><small>Gắn chứng chỉ cơ bản cho chuyến bay này.</small></label>
           </div>
           <div><h3>Lộ trình 4D</h3><p class="muted">Waypoint đầu là điểm đi, waypoint cuối là điểm đến; thời gian phải khớp giờ cất/hạ cánh. Độ cao 0–120 m so với mặt đất (AGL), theo cấu hình mô phỏng đề tài. Các UAV cùng đợt gửi dùng lộ trình này; việc kiểm tra xung đột giữa UAV sẽ do khối lập kế hoạch đảm nhiệm.</p><div id="waypoints"></div><div class="preset-tools"><button id="addWaypoint" type="button">+ Thêm waypoint</button><button id="fillSampleRoute" type="button">Điền nhanh lộ trình mẫu Đà Nẵng</button></div></div>
           <p id="flightFormError" class="form-error" role="alert" hidden></p>
