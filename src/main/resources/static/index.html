@@ -85,9 +85,10 @@
     <a class="brand" href="#"><span class="brand-icon"><svg viewBox="0 0 40 40"><path d="M7 25c5-8 11-11 26-12-6 3-10 6-13 10l8 3-4 3-8-2-5 5-4-1 2-6H7Z"/></svg></span><span><strong>SkyPermit</strong><small>UTM REGISTRATION</small></span></a>
     <nav id="nav">
       <button class="nav-item active" data-tab="drones">◎ Phương tiện</button>
-      <button class="nav-item" data-tab="crew" data-crew hidden>👥 Nhân sự Crew</button>
+      <button class="nav-item" data-tab="crew" data-business-operator hidden>👥 Nhân sự Crew</button>
       <button class="nav-item" data-tab="flights">↗ Kế hoạch bay</button>
       <button class="nav-item" data-tab="geozones">⛔ Vùng cấm bay</button>
+      <button class="nav-item" data-tab="safety" data-staff hidden>⚙ Ngưỡng an toàn</button>
       <button class="nav-item" data-tab="monitoring">📡 Giám sát bay</button>
       <button class="nav-item" data-tab="users" data-staff hidden>♙ Người dùng</button>
       <button class="nav-item" data-tab="roles" data-admin hidden>◇ Vai trò</button>
@@ -100,6 +101,12 @@
     <div class="portal-heading">
       <div><span class="eyebrow" id="portalLabel">CỔNG NGƯỜI VẬN HÀNH</span><h1 id="pageTitle">Phương tiện</h1><p class="muted" id="pageDescription">Khai báo hồ sơ UAV trước khi lập kế hoạch bay.</p></div>
       <span class="portal-status" id="portalBadge">● Cổng đăng ký UTM</span>
+    </div>
+    <div class="kpi-grid" id="staffSummaryBar" data-staff hidden>
+      <button type="button" class="kpi-card" data-jump="geozones"><small>Không phận (Geozones)</small><strong id="kpiGeozones">0</strong><span id="kpiGeozonesSub">0 UVR/TFR động</span></button>
+      <button type="button" class="kpi-card" data-jump="safety"><small>Ngưỡng an toàn</small><strong id="kpiSafety">0</strong><span>Quy tắc tách biệt</span></button>
+      <button type="button" class="kpi-card" data-jump="flights"><small>Kế hoạch bay</small><strong id="kpiFlights">0</strong><span id="kpiFlightsSub">0 đang bay · 0 chờ duyệt</span></button>
+      <button type="button" class="kpi-card" data-jump="logs"><small>Nhật ký hệ thống</small><strong id="kpiLogs">0</strong><span>Xem &amp; xuất báo cáo</span></button>
     </div>
     <section id="dronesPanel">
       <div class="portal-card" id="droneFormCard"><h2 id="droneFormTitle">Khai báo phương tiện</h2>
@@ -180,12 +187,41 @@
             <label>Hiệu lực từ (UTC+7, tùy chọn)<input name="effectiveFrom" type="datetime-local"></label>
             <label>Hiệu lực đến (UTC+7, tùy chọn)<input name="effectiveTo" type="datetime-local"></label>
           </div>
+          <div class="preset-tools">
+            <button type="button" id="fillStaticNfz">Điền mẫu NFZ tĩnh</button>
+            <button type="button" id="fillDynamicTfr">Điền nhanh UVR/TFR khẩn cấp (2 giờ)</button>
+          </div>
           <div class="portal-actions"><button class="primary">Lưu vùng cấm / hạn chế</button><button type="button" data-reset="geozoneForm">Nhập mới</button></div>
         </form>
       </div>
       <div class="portal-card" id="geozoneInfoCard">
         <h2>Không phận &amp; Vùng cấm/hạn chế bay Đà Nẵng</h2>
         <p class="muted">MANAGER (Nhà nước) thiết lập vùng cấm bay tĩnh (NFZ/Restricted) và phát hành hạn chế động khẩn cấp (UVR/TFR). ADMIN và Người vận hành tra cứu để đối chiếu khi lập và duyệt kế hoạch bay.</p>
+      </div>
+    </section>
+    <section id="safetyPanel" hidden>
+      <div class="portal-card" id="safetyFormCard" data-manager hidden>
+        <h2>Cấu hình tham số tách biệt &amp; Ngưỡng an toàn</h2>
+        <form id="safetyForm"><input name="id" type="hidden">
+          <div class="portal-grid">
+            <label>Mã bộ cấu hình<input name="code" maxlength="50" required placeholder="Ví dụ: DEFAULT-UTM-STD"></label>
+            <label>Tên bộ ngưỡng an toàn<input name="name" maxlength="150" required placeholder="Ví dụ: Ngưỡng tách biệt đô thị Đà Nẵng"></label>
+            <label>Khoảng cách tách biệt ngang tối thiểu (m)<input name="horizontalSeparationM" type="number" step="any" min="1" max="10000" required placeholder="50"></label>
+            <label>Khoảng cách tách biệt dọc tối thiểu (m)<input name="verticalSeparationM" type="number" step="any" min="1" max="1000" required placeholder="20"></label>
+            <label>Thời gian đệm giữa 2 chuyến bay (giây)<input name="timeBufferSec" type="number" step="1" min="0" max="3600" required placeholder="60"></label>
+            <label>Trần độ cao tối đa cho phép (m AGL)<input name="maxAllowedAltitudeM" type="number" step="any" min="1" max="500" required placeholder="120"></label>
+            <label>Ngưỡng độ cao tự động duyệt vùng xanh (m AGL)<input name="autoApproveMaxAltitudeM" type="number" step="any" min="0" max="500" required placeholder="50"></label>
+            <label>Tự động duyệt khi dưới ngưỡng vùng xanh<select name="allowAutoApproveGreenZone"><option value="true">Bật (Tự động duyệt vùng xanh)</option><option value="false">Tắt (Đẩy toàn bộ về Admin)</option></select></label>
+            <label>Bắt buộc chứng chỉ khi bay vùng hạn chế<select name="requireCertForRestricted"><option value="true">Bắt buộc có chứng chỉ hợp lệ</option><option value="false">Không bắt buộc</option></select></label>
+            <label>Mô tả tiêu chuẩn áp dụng<input name="description" maxlength="500" placeholder="Ghi chú căn cứ pháp lý / tiêu chuẩn an toàn"></label>
+          </div>
+          <div class="preset-tools"><button type="button" id="fillSafetyPreset">Nạp ngưỡng chuẩn đề tài (50m / 20m / 120m AGL)</button><small class="muted">Lưu cấu hình làm đầu vào cho quy tắc duyệt và thuật toán kiểm tra xung đột sau này.</small></div>
+          <div class="portal-actions"><button class="primary">Lưu ngưỡng an toàn</button><button type="button" data-reset="safetyForm">Nhập mới</button></div>
+        </form>
+      </div>
+      <div class="portal-card" id="safetyAdminCard" data-admin hidden>
+        <h2>Ngưỡng an toàn &amp; Quy tắc điều phối (Do Manager thiết lập)</h2>
+        <p class="muted">ADMIN xem các tham số tách biệt tối thiểu (ngang/dọc/đệm thời gian) và ngưỡng tự động duyệt do MANAGER cấu hình để đối chiếu khi xét duyệt kế hoạch bay.</p>
       </div>
     </section>
     <section id="usersPanel" hidden>
@@ -216,7 +252,12 @@
       </div>
     </section>
     <section id="logsPanel" hidden>
-      <div class="portal-card"><h2>Nhật ký hệ thống</h2><p class="muted">Tra cứu thao tác của người dùng và các thay đổi trong hệ thống.</p><button id="clearLogs" class="danger" data-admin>Xóa mềm nhật ký</button></div>
+      <div class="portal-card">
+        <h2>Nhật ký hệ thống &amp; Báo cáo hậu kiểm</h2>
+        <p class="muted">Tra cứu thao tác của người dùng, biến động không phận/ngưỡng an toàn và xuất báo cáo CSV phục vụ thanh tra.</p>
+        <div id="logSummaryChips" class="summary-chips" data-staff hidden></div>
+        <div class="portal-actions" style="margin-top:14px;"><button id="clearLogs" class="danger" data-admin>Xóa mềm nhật ký</button></div>
+      </div>
     </section>
     <section id="integrationsPanel" hidden>
       <div class="portal-card"><h2>Chuyển kế hoạch sang mô phỏng và giám sát</h2><p class="muted">Theo dõi tối đa 100 bản tin mới nhất theo bộ lọc và phản hồi từ từng đầu nhận. Khi ở chế độ HTTP thực, cả Khối 4 (Giám sát :8000) và Khối 2 (Mô phỏng :8001) đều nhận đơn bay đã duyệt và báo xanh Đã chuyển thành công.</p></div>
@@ -234,10 +275,13 @@
       </div>
     </section>
     <div class="portal-card" id="sharedListCard">
-      <div class="portal-list-heading"><h2 id="listTitle">Phương tiện đã đăng ký</h2><div class="portal-actions"><button type="button" id="exportFlightsCsv" hidden>⬇ Xuất báo cáo lịch sử bay (CSV)</button><button id="refresh">Làm mới</button></div></div>
+      <div class="portal-list-heading"><h2 id="listTitle">Phương tiện đã đăng ký</h2><div class="portal-actions"><button type="button" id="exportFlightsCsv" hidden>⬇ Xuất báo cáo lịch sử bay (CSV)</button><button type="button" id="exportLogsCsv" hidden>⬇ Xuất báo cáo Nhật ký (CSV)</button><button id="refresh">Làm mới</button></div></div>
       <div class="portal-toolbar">
         <input id="keyword" placeholder="Tìm số sê-ri" aria-label="Từ khóa tìm kiếm">
         <select id="activeFilter" aria-label="Trạng thái bản ghi"><option value="true">Đang hiệu lực</option><option value="false">Đã xóa mềm / ngừng hiệu lực</option></select>
+        <select id="zoneTypeFilter" aria-label="Lọc loại vùng cấm" hidden><option value="">Tất cả loại vùng</option><option value="NFZ">NFZ · Cấm bay</option><option value="RESTRICTED">RESTRICTED · Hạn chế</option><option value="TFR_UVR">TFR_UVR · Khẩn cấp</option></select>
+        <select id="zoneCategoryFilter" aria-label="Lọc tính chất vùng" hidden><option value="">Tất cả tính chất</option><option value="STATIC">STATIC · Tĩnh</option><option value="DYNAMIC">DYNAMIC · Động</option></select>
+        <select id="logActionFilter" aria-label="Lọc loại hành động nhật ký" hidden><option value="">Tất cả hành động</option><option value="FLIGHT_SUBMIT">FLIGHT_SUBMIT · Nộp kế hoạch</option><option value="FLIGHT_STATUS">FLIGHT_STATUS · Đổi trạng thái bay</option><option value="FLIGHT_REVOKE">FLIGHT_REVOKE · Thu hồi phép bay</option><option value="GEOZONE_SAVE">GEOZONE_SAVE · Lưu không phận</option><option value="GEOZONE_DELETE">GEOZONE_DELETE · Xóa không phận</option><option value="SAFETY_CONFIG_SAVE">SAFETY_CONFIG_SAVE · Lưu ngưỡng an toàn</option><option value="DRONE_SAVE">DRONE_SAVE · Lưu UAV</option><option value="CREW_CREATE">CREW_CREATE · Thêm Crew</option><option value="USER_LOCK">USER_LOCK · Khóa tài khoản</option></select>
         <select id="lockedFilter" aria-label="Lọc khóa tài khoản" hidden><option value="">Tất cả tài khoản</option><option value="true">Đang khóa</option><option value="false">Không khóa</option></select>
         <select id="flightFilter" aria-label="Lọc kế hoạch bay" hidden><option value="">Tất cả kế hoạch</option><option value="PENDING">Chờ duyệt</option><option value="APPROVED">Đã duyệt</option><option value="ACTIVE">Đang bay</option><option value="COMPLETED">Hoàn thành</option><option value="REJECTED">Bị từ chối</option><option value="CANCELLED">Đã hủy</option><option value="approved">Đã duyệt / Đang bay</option></select>
         <select id="integrationFilter" aria-label="Lọc trạng thái chuyển dữ liệu" hidden><option value="">Tất cả bản tin</option><option value="PENDING">Đang chờ</option><option value="MOCK_DELIVERED">Mock đã nhận</option><option value="DELIVERED">Đã chuyển thành công</option><option value="SUPERSEDED">Đã có bản tin mới hơn</option><option value="FAILED">Lỗi chuyển dữ liệu</option></select>
@@ -254,6 +298,7 @@
   <form id="reviewForm"><h2 id="reviewTitle">Xét duyệt kế hoạch</h2><p id="reviewRoute"></p><label>Ghi chú gửi người vận hành<textarea name="reviewNote" rows="4" maxlength="1000" placeholder="Kết quả xem xét hoặc lý do từ chối"></textarea></label><p class="muted">Duyệt nội bộ phục vụ mô phỏng. Hệ thống chưa tự kiểm tra xung đột chiến lược.</p><div class="portal-actions"><button type="submit" class="primary">Xác nhận</button><button type="button" id="reviewClose">Quay lại</button></div></form>
 </dialog>
 <dialog id="deliveryDialog" class="portal-dialog wide-dialog" aria-labelledby="deliveryTitle"><h2 id="deliveryTitle">Trạng thái chuyển kế hoạch</h2><div id="deliveryContent"></div><div class="portal-actions"><button type="button" id="deliveryClose">Đóng</button></div></dialog>
+<dialog id="crewDialog" class="portal-dialog wide-dialog" aria-labelledby="crewDialogTitle"><h2 id="crewDialogTitle">Nhân sự điều khiển (Crew)</h2><p class="muted" id="crewDialogSubtitle"></p><div id="crewDialogContent"></div><div class="portal-actions"><button type="button" id="crewDialogClose">Đóng</button></div></dialog>
 <dialog id="trackerDialog" class="portal-dialog" aria-labelledby="trackerTitle" style="width:min(1180px,94vw);max-width:94vw;height:min(820px,88vh);padding:16px;">
   <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
     <h2 id="trackerTitle" style="margin:0;font-size:16px;">Theo dõi lộ trình &amp; UAV</h2>

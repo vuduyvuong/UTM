@@ -13,16 +13,19 @@ public class InitialData implements CommandLineRunner {
     private final RoleRepository roles;
     private final UserAccountRepository users;
     private final GeozoneRepository geozones;
+    private final SafetyConfigRepository safetyConfigs;
     private final AuthService auth;
     @Value("${utm.bootstrap.username:}") private String username;
     @Value("${utm.bootstrap.password:}") private String password;
     @Value("${utm.bootstrap.manager-username:}") private String managerUsername;
     @Value("${utm.bootstrap.manager-password:}") private String managerPassword;
 
-    public InitialData(RoleRepository roles, UserAccountRepository users, GeozoneRepository geozones, AuthService auth) {
+    public InitialData(RoleRepository roles, UserAccountRepository users, GeozoneRepository geozones,
+            SafetyConfigRepository safetyConfigs, AuthService auth) {
         this.roles = roles;
         this.users = users;
         this.geozones = geozones;
+        this.safetyConfigs = safetyConfigs;
         this.auth = auth;
     }
 
@@ -39,6 +42,7 @@ public class InitialData implements CommandLineRunner {
         seedStaffAccount(username, password, "Quản trị viên", "ADMIN");
         seedStaffAccount(managerUsername, managerPassword, "Quản lý Không phận (Nhà nước)", "MANAGER");
         seedDefaultGeozones();
+        seedDefaultSafetyConfigs();
     }
 
     private void seedStaffAccount(String targetUser, String targetPass, String fullName, String roleCode) {
@@ -70,5 +74,21 @@ public class InitialData implements CommandLineRunner {
         z.setCenterLat(lat); z.setCenterLng(lng); z.setRadiusMeters(radius);
         z.setMinAltitudeM(minAlt); z.setMaxAltitudeM(maxAlt); z.setDescription(description);
         geozones.save(z);
+    }
+
+    private void seedDefaultSafetyConfigs() {
+        if (safetyConfigs.count() > 0) return;
+        SafetyConfig cfg = new SafetyConfig();
+        cfg.setCode("DEFAULT-UTM-STD");
+        cfg.setName("Ngưỡng an toàn & tách biệt tiêu chuẩn (FAA ConOps v2.0)");
+        cfg.setHorizontalSeparationM(50.0);
+        cfg.setVerticalSeparationM(20.0);
+        cfg.setTimeBufferSec(60);
+        cfg.setMaxAllowedAltitudeM(120.0);
+        cfg.setAutoApproveMaxAltitudeM(50.0);
+        cfg.setAllowAutoApproveGreenZone(true);
+        cfg.setRequireCertForRestricted(true);
+        cfg.setDescription("Khoảng cách tách biệt tối thiểu 50m ngang / 20m dọc; trần bay tối đa 120m AGL; tự động duyệt vùng xanh dưới 50m.");
+        safetyConfigs.save(cfg);
     }
 }

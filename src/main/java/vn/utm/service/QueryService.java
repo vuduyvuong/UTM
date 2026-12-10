@@ -18,12 +18,16 @@ public class QueryService {
     private final DroneRepository drones;
     private final FlightPlanRepository flights;
     private final SystemLogRepository logs;
+    private final GeozoneRepository geozones;
+    private final SafetyConfigRepository safetyConfigs;
     private final AuthService auth;
 
     public QueryService(UserAccountRepository users, RoleRepository roles, DroneRepository drones,
-                        FlightPlanRepository flights, SystemLogRepository logs, AuthService auth) {
+                        FlightPlanRepository flights, SystemLogRepository logs,
+                        GeozoneRepository geozones, SafetyConfigRepository safetyConfigs, AuthService auth) {
         this.users = users; this.roles = roles; this.drones = drones;
-        this.flights = flights; this.logs = logs; this.auth = auth;
+        this.flights = flights; this.logs = logs;
+        this.geozones = geozones; this.safetyConfigs = safetyConfigs; this.auth = auth;
     }
 
     private Pageable pageable(Map<String, String> params, Set<String> allowedSorts) {
@@ -102,15 +106,106 @@ public class QueryService {
             FlightStatus status = FlightStatus.valueOf(params.get("status"));
             spec = spec.and((root, query, cb) -> cb.equal(root.get("status"), status));
         }
+        String keyword = params.get("keyword");
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim().toLowerCase(Locale.ROOT) + "%";
+            spec = spec.and((root, query, cb) -> cb.or(
+                    cb.like(cb.lower(root.get("drone").get("serialNumber")), like),
+                    cb.like(cb.lower(cb.coalesce(root.get("departureName"), "")), like),
+                    cb.like(cb.lower(cb.coalesce(root.get("destinationName"), "")), like),
+                    cb.like(cb.lower(cb.coalesce(root.get("operator").get("companyName"), root.get("operator").get("fullName"))), like)));
+        }
         return PageResponse.from(flights.findAll(spec, pageable(params, Set.of("createdAt", "updatedAt", "startTime", "status"))));
     }
 
     public PageResponse<SystemLog> logs(Map<String, String> params, UUID userId, String actionType, UserAccount actor) {
         auth.requireStaff(actor);
+        Specification<SystemLog> spec = logSpec(params, userId, actionType);
+        return PageResponse.from(logs.findAll(spec, pageable(params, Set.of("createdAt", "updatedAt", "actionType"))));
+    }
+
+    private Specification<SystemLog> logSpec(Map<String, String> params, UUID userId, String actionType) {
         Specification<SystemLog> spec = active(params);
         if (userId != null) spec = spec.and((root, query, cb) -> cb.equal(root.get("user").get("id"), userId));
-        if (actionType != null) spec = spec.and((root, query, cb) -> cb.equal(root.get("actionType"), actionType));
-        return PageResponse.from(logs.findAll(spec, pageable(params, Set.of("createdAt", "updatedAt", "actionType"))));
+        String type = actionType != null && !actionType.isBlank() ? actionType.trim() : params.get("type");
+        if (type != null && !type.isBlank()) {
+            String upper = type.trim().toUpperCase(Locale.ROOT);
+            spec = spec.and((root, query, cb) -> cb.equal(cb.upper(root.get("actionType")), upper));
+        }
+        String keyword = params.get("keyword");
+        if (keyword != null && !keyword.isBlank()) {
+            String raw = keyword.trim();
+            String like = "%" + raw.toLowerCase(Locale.ROOT) + "%";
+            String likeRaw = "%" + raw + "%";
+            String likeUpper = "%" + raw.toUpperCase(Locale.ROOT) + "%";
+            spec = spec.and((root, query, cb) -> cb.or(
+                    cb.like(cb.lower(root.get("actionType")), like),
+                    cb.like(root.get("details"), likeRaw),
+                    cb.like(root.get("details"), likeUpper),
+                    cb.like(cb.lower(cb.coalesce(root.join("user", jakarta.persistence.criteria.JoinType.LEFT).get("username"), "")), like)));
+        }
+        return spec;
+    }
+
+    public Map<String, Object> staffSummary(UserAccount actor) {
+        auth.requireStaff(actor);
+        Specification<Geozone> liveZone = (r, q, cb) -> cb.and(cb.isTrue(r.get("active")), cb.isNull(r.get("deletedAt")));
+        long activeGeozones = geozones.count(liveZone);
+        long dynamicGeozones = geozones.count(liveZone.and((r, q, cb) -> cb.equal(r.get("category"), "DYNAMIC")));
+        long activeSafetyConfigs = safetyConfigs.count((r, q, cb) -> cb.and(cb.isTrue(r.get("active")), cb.isNull(r.get("deletedAt"))));
+        Specification<FlightPlan> liveFlight = (r, q, cb) -> cb.and(cb.isTrue(r.get("active")), cb.isNull(r.get("deletedAt")));
+        long totalFlights = flights.count(liveFlight);
+        long pendingFlights = flights.count(liveFlight.and((r, q, cb) -> cb.equal(r.get("status"), FlightStatus.PENDING)));
+        long approvedFlights = flights.count(liveFlight.and((r, q, cb) -> cb.equal(r.get("status"), FlightStatus.APPROVED)));
+        long activeFlights = flights.count(liveFlight.and((r, q, cb) -> cb.equal(r.get("status"), FlightStatus.ACTIVE)));
+        long completedFlights = flights.count(liveFlight.and((r, q, cb) -> cb.equal(r.get("status"), FlightStatus.COMPLETED)));
+        long activeDrones = drones.count((r, q, cb) -> cb.and(cb.isTrue(r.get("active")), cb.isNull(r.get("deletedAt"))));
+        long activeUsers = users.count((r, q, cb) -> cb.and(cb.isTrue(r.get("active")), cb.isNull(r.get("deletedAt"))));
+        long totalLogs = logs.count((r, q, cb) -> cb.and(cb.isTrue(r.get("active")), cb.isNull(r.get("deletedAt"))));
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("activeGeozones", activeGeozones);
+        summary.put("dynamicGeozones", dynamicGeozones);
+        summary.put("activeSafetyConfigs", activeSafetyConfigs);
+        summary.put("totalFlights", totalFlights);
+        summary.put("pendingFlights", pendingFlights);
+        summary.put("approvedFlights", approvedFlights);
+        summary.put("activeFlights", activeFlights);
+        summary.put("completedFlights", completedFlights);
+        summary.put("activeDrones", activeDrones);
+        summary.put("activeUsers", activeUsers);
+        summary.put("totalLogs", totalLogs);
+        return summary;
+    }
+
+    public Map<String, Object> logSummary(UserAccount actor) {
+        auth.requireStaff(actor);
+        List<SystemLog> all = logs.findAll((r, q, cb) -> cb.and(cb.isTrue(r.get("active")), cb.isNull(r.get("deletedAt"))));
+        Map<String, Long> byAction = new TreeMap<>();
+        for (SystemLog entry : all) {
+            byAction.merge(entry.getActionType(), 1L, Long::sum);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("totalLogs", all.size());
+        result.put("byAction", byAction);
+        return result;
+    }
+
+    public String exportLogsCsv(Map<String, String> params, UserAccount actor) {
+        auth.requireStaff(actor);
+        List<SystemLog> rows = logs.findAll(logSpec(params, null, null),
+                Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by("id")));
+        StringBuilder sb = new StringBuilder("\uFEFF");
+        sb.append("log_id,created_at_utc,actor_username,actor_role,action_type,details\n");
+        for (SystemLog l : rows) {
+            sb.append(csvCell(l.getId())).append(',')
+              .append(csvCell(l.getCreatedAt())).append(',')
+              .append(csvCell(l.getUser() != null ? l.getUser().getUsername() : "SYSTEM")).append(',')
+              .append(csvCell(l.getUser() != null && l.getUser().getRole() != null ? l.getUser().getRole().getCode() : "SYSTEM")).append(',')
+              .append(csvCell(l.getActionType())).append(',')
+              .append(csvCell(l.getDetails())).append('\n');
+        }
+        return sb.toString();
     }
 
     public PageResponse<SystemLog> myLogs(Map<String, String> params, UserAccount actor) {

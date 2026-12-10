@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import java.util.*;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import vn.utm.dto.request.GeozoneRequest;
 import vn.utm.dto.response.*;
@@ -28,6 +29,7 @@ public class GeozoneController {
     }
 
     @GetMapping
+    @Transactional(readOnly = true)
     @Operation(summary = "Tra cứu vùng cấm/hạn chế bay", description = "Tất cả vai trò đã đăng nhập đều xem được vùng cấm/hạn chế.")
     @Parameters({
         @Parameter(name = "page", in = ParameterIn.QUERY, schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
@@ -44,6 +46,7 @@ public class GeozoneController {
     }
 
     @GetMapping("/{id}")
+    @Transactional(readOnly = true)
     @Operation(summary = "Xem chi tiết vùng cấm/hạn chế bay")
     public GeozoneResponse get(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         auth.requireAccount(session);

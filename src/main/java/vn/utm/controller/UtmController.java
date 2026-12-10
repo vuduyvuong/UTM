@@ -201,6 +201,29 @@ public class UtmController {
         return queries.myLogs(params, auth.requireAccount(session)).map(SystemLogResponse::from);
     }
 
+    @GetMapping("/logs/summary")
+    @Operation(tags = {"Nhật ký"}, summary = "Thống kê tổng hợp nhật ký hệ thống", description = "ADMIN/MANAGER.")
+    public Map<String, Object> logSummary(@Parameter(hidden = true) HttpSession session) {
+        return queries.logSummary(auth.requireAccount(session));
+    }
+
+    @GetMapping(value = "/logs/export.csv", produces = "text/csv; charset=utf-8")
+    @Operation(tags = {"Nhật ký"}, summary = "Xuất báo cáo nhật ký hệ thống CSV", description = "ADMIN/MANAGER xuất báo cáo System Log theo bộ lọc hiện hành.")
+    public ResponseEntity<String> exportLogsCsv(@Parameter(hidden = true) @RequestParam Map<String, String> params,
+            @Parameter(hidden = true) HttpSession session) {
+        String csv = queries.exportLogsCsv(params, auth.requireAccount(session));
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"utm-system-logs.csv\"")
+                .contentType(MediaType.parseMediaType("text/csv; charset=utf-8"))
+                .body(csv);
+    }
+
+    @GetMapping("/dashboard/summary")
+    @Operation(tags = {"Quản lý"}, summary = "Thống kê tổng quan hệ thống", description = "ADMIN/MANAGER xem số liệu không phận, ngưỡng an toàn, kế hoạch bay và nhật ký.")
+    public Map<String, Object> staffSummary(@Parameter(hidden = true) HttpSession session) {
+        return queries.staffSummary(auth.requireAccount(session));
+    }
+
     @GetMapping(value = "/flights/export.csv", produces = "text/csv; charset=utf-8")
     @Operation(tags = {"Kế hoạch bay"}, summary = "Xuất báo cáo lịch sử bay CSV", description = "ADMIN/MANAGER xuất toàn hệ thống; OPERATOR chỉ xuất các chuyến bay của mình.")
     public ResponseEntity<String> exportFlightsCsv(@Parameter(hidden = true) HttpSession session) {

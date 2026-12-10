@@ -9,19 +9,20 @@ const admin = () => state.me?.role === 'ADMIN';
 const manager = () => state.me?.role === 'MANAGER';
 const operator = () => state.me?.role === 'OPERATOR';
 const businessOperator = () => operator() && state.me?.accountType === 'BUSINESS';
-const canViewCrew = () => staff() || businessOperator();
+const canViewCrew = () => businessOperator();
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const notice = (message, isError = false) => {
   const el = $('#notice');
   el.textContent = message;
   el.classList.toggle('notice-error', Boolean(message && isError));
 };
-const titles = {drones: 'Phương tiện', crew: 'Nhân sự Crew', flights: 'Kế hoạch bay', geozones: 'Vùng cấm bay', monitoring: 'Giám sát chuyến bay', users: 'Người dùng', roles: 'Vai trò', logs: 'Nhật ký hệ thống', integrations: 'Tích hợp'};
+const titles = {drones: 'Phương tiện', crew: 'Nhân sự Crew', flights: 'Kế hoạch bay', geozones: 'Vùng cấm bay', safety: 'Ngưỡng an toàn', monitoring: 'Giám sát chuyến bay', users: 'Người dùng', roles: 'Vai trò', logs: 'Nhật ký hệ thống', integrations: 'Tích hợp'};
 const descriptions = {
   drones: 'Khai báo hồ sơ UAV trước khi lập kế hoạch bay.',
   crew: 'Quản lý danh sách người điều khiển drone và chứng chỉ cơ bản của Doanh nghiệp.',
   flights: 'Nộp quỹ đạo 4D và theo dõi trạng thái phê duyệt.',
   geozones: 'Tra cứu và quản lý vùng cấm bay (NFZ/Restricted) và hạn chế động (UVR/TFR).',
+  safety: 'Cấu hình tham số tách biệt tối thiểu (ngang/dọc/thời gian đệm) và ngưỡng tự động duyệt.',
   monitoring: 'Theo dõi vị trí UAV trực tiếp, dự đoán 12s tới và hành lang bay nhận từ Khối 4 (Nhật Anh).',
   users: 'Tra cứu thông tin và quản lý tài khoản trong hệ thống.',
   roles: 'Quản lý danh mục vai trò của người dùng.',
@@ -174,12 +175,38 @@ async function enter(me) {
   $('#droneReset').textContent = operator() ? 'Nhập mới' : 'Hủy chỉnh sửa';
   $('#portalLabel').textContent = admin() ? 'CỔNG ĐIỀU PHỐI (ADMIN)' : manager() ? 'CỔNG QUẢN LÝ NHÀ NƯỚC' : 'CỔNG NGƯỜI VẬN HÀNH';
   $('#portalBadge').textContent = admin() ? '● Khu vực phê duyệt & điều phối' : manager() ? '● Khu vực không phận & hậu kiểm' : '● Khu vực đăng ký & vận hành bay';
-  $('#nav [data-tab="flights"]').textContent = admin() ? '✓ Duyệt kế hoạch bay' : manager() ? '◎ Hậu kiểm kế hoạch bay' : '↗ Kế hoạch bay của tôi';
+  $('#nav [data-tab="flights"]').textContent = admin() ? '✓ Duyệt kế hoạch bay' : manager() ? '◎ Giám sát kế hoạch bay' : '↗ Kế hoạch bay của tôi';
+  $('#nav [data-tab="geozones"]').textContent = manager() ? '⛔ Quản lý không phận' : '⛔ Vùng cấm bay';
   $('#nav [data-tab="drones"]').textContent = staff() ? '◎ Quản lý phương tiện' : '◎ Phương tiện của tôi';
-  $('#nav [data-tab="logs"]').textContent = staff() ? '≡ Nhật ký' : '≡ Lịch sử của tôi';
+  $('#nav [data-tab="logs"]').textContent = staff() ? '≡ Nhật ký & Báo cáo' : '≡ Lịch sử của tôi';
   await choices();
   if (generation !== state.generation) return;
-  await tab(staff() ? 'flights' : 'drones');
+  await loadStaffSummary();
+  await tab(manager() ? 'geozones' : admin() ? 'flights' : 'drones');
+}
+
+async function loadStaffSummary() {
+  if (!staff() || !$('#staffSummaryBar')) return;
+  try {
+    const s = await api('/dashboard/summary');
+    $('#kpiGeozones').textContent = s.activeGeozones ?? 0;
+    $('#kpiGeozonesSub').textContent = `${s.dynamicGeozones ?? 0} UVR/TFR động`;
+    $('#kpiSafety').textContent = s.activeSafetyConfigs ?? 0;
+    $('#kpiFlights').textContent = s.totalFlights ?? 0;
+    $('#kpiFlightsSub').textContent = `${s.activeFlights ?? 0} đang bay · ${s.pendingFlights ?? 0} chờ duyệt`;
+    $('#kpiLogs').textContent = s.totalLogs ?? 0;
+  } catch {}
+}
+
+async function loadLogSummary() {
+  const box = $('#logSummaryChips');
+  if (!staff() || !box) return;
+  try {
+    const data = await api('/logs/summary');
+    const entries = Object.entries(data.byAction || {});
+    box.innerHTML = `<span class="summary-chip">Tổng nhật ký: ${data.totalLogs ?? 0}</span>`
+      + entries.slice(0, 8).map(([k, v]) => `<span class="summary-chip">${escape(k)}: ${v}</span>`).join('');
+  } catch { box.innerHTML = ''; }
 }
 
 async function allPages(path) {
@@ -226,18 +253,22 @@ async function choices() {
 }
 
 async function tab(name) {
-  if ((['users', 'integrations'].includes(name) && !staff()) || (name === 'roles' && !admin()) || (name === 'crew' && !canViewCrew())) return;
+  if ((['users', 'integrations', 'safety'].includes(name) && !staff()) || (name === 'roles' && !admin()) || (name === 'crew' && !canViewCrew())) return;
   state.tab = name;
   state.page = 0;
   state.rows = [];
   $('#sharedListCard').hidden = name === 'monitoring';
-  $('#exportFlightsCsv').hidden = !['flights', 'logs'].includes(name);
+  $('#exportFlightsCsv').hidden = name !== 'flights';
+  if ($('#exportLogsCsv')) $('#exportLogsCsv').hidden = !(name === 'logs' && staff());
   $('#list').innerHTML = '<p class="empty">Đang tải dữ liệu…</p>';
   $('#pageInfo').textContent = '';
   $('#keyword').value = '';
   $('#activeFilter').value = 'true';
   $('#lockedFilter').value = '';
   $('#lockedFilter').hidden = name !== 'users';
+  if ($('#zoneTypeFilter')) { $('#zoneTypeFilter').value = ''; $('#zoneTypeFilter').hidden = name !== 'geozones'; }
+  if ($('#zoneCategoryFilter')) { $('#zoneCategoryFilter').value = ''; $('#zoneCategoryFilter').hidden = name !== 'geozones'; }
+  if ($('#logActionFilter')) { $('#logActionFilter').value = ''; $('#logActionFilter').hidden = !(name === 'logs' && staff()); }
   $('#flightFilter').value = name === 'flights' && admin() ? 'PENDING' : '';
   $('#flightFilter').hidden = name !== 'flights';
   $('#integrationFilter').hidden = name !== 'integrations';
@@ -250,8 +281,16 @@ async function tab(name) {
     ? (admin() ? 'Xét duyệt, từ chối hoặc thu hồi phép bay.' : 'Theo dõi toàn bộ kế hoạch bay để hậu kiểm và xuất báo cáo.')
     : name === 'drones' && staff() ? 'Tra cứu toàn bộ UAV trong hệ thống.' : descriptions[name];
   $('#listTitle').textContent = 'Danh sách ' + (name === 'logs' && operator() ? 'lịch sử của tôi' : titles[name].toLowerCase());
-  $('#keyword').hidden = !['drones', 'crew', 'geozones', 'users', 'logs'].includes(name);
-  $('#keyword').placeholder = {drones: 'Tìm số sê-ri', crew: 'Tìm tên phi công, email hoặc mã chứng chỉ', geozones: 'Tìm mã vùng hoặc tên vùng', users: 'Tên đăng nhập, họ tên hoặc email', logs: 'Mã hành động, ví dụ FLIGHT_SUBMIT'}[name] || '';
+  $('#keyword').hidden = !['drones', 'crew', 'flights', 'geozones', 'safety', 'users', 'logs'].includes(name);
+  $('#keyword').placeholder = {
+    drones: 'Tìm số sê-ri',
+    crew: 'Tìm tên phi công, email hoặc mã chứng chỉ',
+    flights: 'Tìm số sê-ri UAV, điểm đi/đến hoặc Operator',
+    geozones: 'Tìm mã vùng hoặc tên vùng',
+    safety: 'Tìm mã hoặc tên cấu hình ngưỡng an toàn',
+    users: 'Tên đăng nhập, họ tên hoặc email',
+    logs: 'Tìm mã hành động, chi tiết hoặc username'
+  }[name] || '';
   stopMonitoringFeedPolling();
   if (name === 'monitoring') {
     const scopeEl = $('#monitoringScopeNote');
@@ -401,6 +440,16 @@ function renderRow(row) {
     const expiryInfo = row.certificateExpiry ? `<small>Hết hạn: ${escape(row.certificateExpiry)}</small>` : '';
     return `<td><b>${escape(row.fullName)}</b>${detail}${row.identityNumber ? `<small>CCCD: ${escape(row.identityNumber)}</small>` : ''}${staff() && row.operatorName ? `<small>Doanh nghiệp: ${escape(row.operatorName)}</small>` : ''}</td><td>${escape(row.phone || '—')}<small>${escape(row.email || '')}</small></td><td>${certBadge}${certInfo}${expiryInfo}</td><td>${actions}</td>`;
   }
+  if (state.tab === 'safety') {
+    const actions = manager()
+      ? (active ? actionButton('edit', id, 'Sửa') + actionButton('delete', id, 'Xóa mềm') : actionButton('restore', id, 'Khôi phục'))
+      : '<small>Chỉ xem (R)</small>';
+    const autoBadge = row.allowAutoApproveGreenZone
+      ? `<span class="badge APPROVED">Auto-approve ≤ ${row.autoApproveMaxAltitudeM}m</span>`
+      : '<span class="badge PENDING">Duyệt thủ công toàn bộ</span>';
+    const certRule = row.requireCertForRestricted ? 'Bắt buộc chứng chỉ vùng hạn chế' : 'Không ép chứng chỉ';
+    return `<td><b>${escape(row.code)}</b>${detail}<b>${escape(row.name)}</b><small>${escape(row.description || '')}</small></td><td>Ngang: <b>${row.horizontalSeparationM} m</b><small>Dọc: ${row.verticalSeparationM} m · Đệm: ${row.timeBufferSec} s</small></td><td>Trần tối đa: <b>${row.maxAllowedAltitudeM} m AGL</b><div style="margin-top:6px;">${autoBadge}</div><small>${certRule}</small></td><td>${actions}</td>`;
+  }
   if (state.tab === 'geozones') {
     const zoneClass = row.zoneType === 'NFZ' ? 'REJECTED' : row.zoneType === 'TFR_UVR' ? 'FAILED' : 'PENDING';
     const actions = manager()
@@ -412,8 +461,9 @@ function renderRow(row) {
     return `<td><b>${escape(row.code)}</b>${detail}<span class="badge ${zoneClass}">${escape(row.zoneType)} · ${escape(row.category)}</span></td><td><b>${escape(row.name)}</b><small>${escape(row.description || '')}</small>${windowStr}</td><td>${row.centerLat}, ${row.centerLng}<small>Bán kính ${row.radiusMeters} m · Trần ${row.minAltitudeM}–${row.maxAltitudeM} m AGL</small></td><td>${actions}</td>`;
   }
   if (state.tab === 'users') {
-    const actions = admin() && active ? actionButton('edit', id, 'Sửa') + (id !== state.me.id ? actionButton(row.isLocked ? 'unlock' : 'lock', id, row.isLocked ? 'Mở khóa' : 'Khóa') + actionButton('delete', id, 'Xóa mềm') : '') : '';
-    return `<td>${escape(row.username)}${detail}</td><td>${escape(row.companyName || row.fullName)}<small>${row.accountType === 'BUSINESS' ? 'Doanh nghiệp · ' + escape(row.taxCode) : 'Cá nhân'}</small><small>${escape(row.email)}</small></td><td>${escape(row.role.code)}<small>${row.isLocked ? 'Đang khóa' : 'Không khóa'}</small></td><td>${actions}</td>`;
+    const crewBtn = row.accountType === 'BUSINESS' ? actionButton('view-crew', id, '👥 Xem Crew') : '';
+    const adminActions = admin() && active ? actionButton('edit', id, 'Sửa') + (id !== state.me.id ? actionButton(row.isLocked ? 'unlock' : 'lock', id, row.isLocked ? 'Mở khóa' : 'Khóa') + actionButton('delete', id, 'Xóa mềm') : '') : '';
+    return `<td>${escape(row.username)}${detail}</td><td>${escape(row.companyName || row.fullName)}<small>${row.accountType === 'BUSINESS' ? 'Doanh nghiệp · ' + escape(row.taxCode) : 'Cá nhân'}</small><small>${escape(row.email)}</small></td><td>${escape(row.role.code)}<small>${row.isLocked ? 'Đang khóa' : 'Không khóa'}</small></td><td>${crewBtn}${adminActions}</td>`;
   }
   if (state.tab === 'roles') {
     const actions = active ? actionButton('edit', id, 'Sửa') + (!row.isSystem ? actionButton('delete', id, 'Xóa mềm') : '') : actionButton('restore', id, 'Khôi phục');
@@ -430,24 +480,35 @@ async function load() {
   const generation = state.generation, loadId = ++state.loadId;
   const requestedTab = state.tab;
   const params = new URLSearchParams({page: state.page, size: $('#sizeFilter').value, sort: $('#sortFilter').value, isActive: $('#activeFilter').value});
-  let path = '/' + (requestedTab === 'logs' && !staff() ? 'logs/my' : requestedTab);
+  let path = '/' + (requestedTab === 'logs' && !staff() ? 'logs/my' : (requestedTab === 'safety' ? 'safety-configs' : requestedTab));
   const keyword = $('#keyword').value.trim();
   if (keyword && requestedTab === 'drones') { path += '/search'; params.set('serialNumber', keyword); }
-  if (keyword && (requestedTab === 'users' || requestedTab === 'geozones' || requestedTab === 'crew')) params.set('keyword', keyword);
+  if (keyword && ['users', 'geozones', 'crew', 'safety', 'flights', 'logs'].includes(requestedTab)) params.set('keyword', keyword);
+  if (requestedTab === 'geozones') {
+    if ($('#zoneTypeFilter')?.value) params.set('zoneType', $('#zoneTypeFilter').value);
+    if ($('#zoneCategoryFilter')?.value) params.set('category', $('#zoneCategoryFilter').value);
+  }
   if (requestedTab === 'users' && $('#lockedFilter').value) params.set('isLocked', $('#lockedFilter').value);
   if (requestedTab === 'flights' && $('#flightFilter').value === 'approved') path += '/active-or-approved';
   if (requestedTab === 'flights' && $('#flightFilter').value && $('#flightFilter').value !== 'approved') params.set('status', $('#flightFilter').value);
-  if (keyword && requestedTab === 'logs') { if (staff()) path += '/action'; params.set('type', keyword); }
+  if (requestedTab === 'logs' && staff() && $('#logActionFilter')?.value) params.set('type', $('#logActionFilter').value);
   let result;
-  if (requestedTab === 'integrations') {
-    const filter = $('#integrationFilter').value;
-    const deliveries = await api('/integrations' + (filter ? '?status=' + encodeURIComponent(filter) : ''));
-    if (state.tab !== requestedTab || generation !== state.generation || loadId !== state.loadId) return;
-    const size = Number($('#sizeFilter').value);
-    const totalPages = Math.ceil(deliveries.length / size);
-    state.page = Math.min(state.page, Math.max(0, totalPages - 1));
-    result = {content: deliveries.slice(state.page * size, (state.page + 1) * size), page: state.page, totalPages, totalElements: deliveries.length};
-  } else result = await api(path + '?' + params);
+  try {
+    if (requestedTab === 'integrations') {
+      const filter = $('#integrationFilter').value;
+      const deliveries = await api('/integrations' + (filter ? '?status=' + encodeURIComponent(filter) : ''));
+      if (state.tab !== requestedTab || generation !== state.generation || loadId !== state.loadId) return;
+      const size = Number($('#sizeFilter').value);
+      const totalPages = Math.ceil(deliveries.length / size);
+      state.page = Math.min(state.page, Math.max(0, totalPages - 1));
+      result = {content: deliveries.slice(state.page * size, (state.page + 1) * size), page: state.page, totalPages, totalElements: deliveries.length};
+    } else result = await api(path + '?' + params);
+  } catch (err) {
+    if (state.tab === requestedTab && generation === state.generation && loadId === state.loadId) {
+      $('#list').innerHTML = `<p class="empty">Không tải được dữ liệu: ${escape(err.message)}</p>`;
+    }
+    throw err;
+  }
   if (state.tab !== requestedTab || generation !== state.generation || loadId !== state.loadId) return;
   state.rows = result.content;
   state.totalPages = result.totalPages;
@@ -456,6 +517,7 @@ async function load() {
     crew: ['Họ tên / Doanh nghiệp', 'Liên hệ', 'Chứng chỉ cơ bản', 'Thao tác'],
     flights: ['Phương tiện / Người vận hành', 'Lộ trình / Thời gian', 'Trạng thái / Kết quả duyệt', 'Thao tác'],
     geozones: ['Mã vùng / Loại', 'Tên & Mô tả vùng', 'Tâm / Bán kính / Trần bay', 'Thao tác'],
+    safety: ['Mã / Tên cấu hình', 'Tham số tách biệt', 'Trần bay & Quy tắc', 'Thao tác'],
     users: ['Tên đăng nhập', 'Người dùng', 'Vai trò / Trạng thái', 'Thao tác'],
     roles: ['Mã vai trò', 'Thông tin', 'Loại', 'Thao tác'],
     logs: ['Thời gian', 'Người thực hiện', 'Hành động', 'Chi tiết'],
@@ -465,6 +527,8 @@ async function load() {
   $('#pageInfo').textContent = `Trang ${result.totalPages ? result.page + 1 : 0}/${result.totalPages} · ${result.totalElements} bản ghi`;
   $('#previous').disabled = state.page === 0;
   $('#next').disabled = state.page + 1 >= result.totalPages;
+  if (requestedTab === 'logs' && staff()) await loadLogSummary();
+  await loadStaffSummary();
   ensureFlightLivePolling();
 }
 
@@ -502,12 +566,13 @@ for (const type of ['login', 'register']) $('#' + type + 'Form').addEventListene
 
 $('#logout').onclick = () => run(async () => { await api('/auth/logout', 'POST'); showAuth(); });
 document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => run(() => tab(button.dataset.tab), button));
+document.querySelectorAll('[data-jump]').forEach(button => button.onclick = () => run(() => tab(button.dataset.jump), button));
 document.querySelectorAll('[data-reset]').forEach(button => button.onclick = () => {
   const form = $('#' + button.dataset.reset); form.reset(); form.elements.id.value = '';
   if (button.dataset.reset === 'droneForm' && !operator()) $('#droneFormCard').hidden = true;
 });
 
-for (const [name, path] of [['drone', 'drones'], ['crew', 'crew'], ['user', 'users'], ['role', 'roles'], ['geozone', 'geozones']]) $('#' + name + 'Form').addEventListener('submit', event => {
+for (const [name, path] of [['drone', 'drones'], ['crew', 'crew'], ['user', 'users'], ['role', 'roles'], ['geozone', 'geozones'], ['safety', 'safety-configs']]) $('#' + name + 'Form').addEventListener('submit', event => {
   event.preventDefault();
   const form = event.currentTarget;
   run(async () => {
@@ -530,6 +595,15 @@ for (const [name, path] of [['drone', 'drones'], ['crew', 'crew'], ['user', 'use
       data.effectiveFrom = data.effectiveFrom ? parseLocalUtcIso(data.effectiveFrom) : null;
       data.effectiveTo = data.effectiveTo ? parseLocalUtcIso(data.effectiveTo) : null;
     }
+    if (name === 'safety') {
+      data.horizontalSeparationM = Number(data.horizontalSeparationM);
+      data.verticalSeparationM = Number(data.verticalSeparationM);
+      data.timeBufferSec = Number(data.timeBufferSec);
+      data.maxAllowedAltitudeM = Number(data.maxAllowedAltitudeM);
+      data.autoApproveMaxAltitudeM = Number(data.autoApproveMaxAltitudeM);
+      data.allowAutoApproveGreenZone = String(data.allowAutoApproveGreenZone) === 'true';
+      data.requireCertForRestricted = String(data.requireCertForRestricted) === 'true';
+    }
     if (name === 'user' && !data.password) delete data.password;
     await api('/' + path + (id ? '/' + id : ''), id ? 'PUT' : 'POST', data);
     form.reset(); form.elements.id.value = '';
@@ -537,6 +611,60 @@ for (const [name, path] of [['drone', 'drones'], ['crew', 'crew'], ['user', 'use
     await choices(); await load(); notice('Đã lưu thông tin.');
   }, event.submitter);
 });
+
+if ($('#fillStaticNfz')) {
+  $('#fillStaticNfz').onclick = () => {
+    const f = $('#geozoneForm');
+    f.elements.code.value = 'NFZ-GOV-' + String(Date.now()).slice(-4);
+    f.elements.name.value = 'Vùng cấm bay bảo vệ cơ quan trọng yếu';
+    f.elements.zoneType.value = 'NFZ';
+    f.elements.category.value = 'STATIC';
+    f.elements.centerLat.value = '16.0772';
+    f.elements.centerLng.value = '108.2241';
+    f.elements.radiusMeters.value = '400';
+    f.elements.minAltitudeM.value = '0';
+    f.elements.maxAltitudeM.value = '300';
+    f.elements.effectiveFrom.value = '';
+    f.elements.effectiveTo.value = '';
+    f.elements.description.value = 'Vùng cấm bay tĩnh bảo vệ khu vực hành chính trung tâm.';
+    notice('Đã điền mẫu NFZ tĩnh.');
+  };
+}
+if ($('#fillDynamicTfr')) {
+  $('#fillDynamicTfr').onclick = () => {
+    const f = $('#geozoneForm');
+    const now = Date.now();
+    f.elements.code.value = 'UVR-EMG-' + String(now).slice(-4);
+    f.elements.name.value = 'Vùng hạn chế khẩn cấp sự kiện / cứu hộ';
+    f.elements.zoneType.value = 'TFR_UVR';
+    f.elements.category.value = 'DYNAMIC';
+    f.elements.centerLat.value = '16.0612';
+    f.elements.centerLng.value = '108.2245';
+    f.elements.radiusMeters.value = '600';
+    f.elements.minAltitudeM.value = '0';
+    f.elements.maxAltitudeM.value = '150';
+    f.elements.effectiveFrom.value = formatLocalDateTime(new Date(now));
+    f.elements.effectiveTo.value = formatLocalDateTime(new Date(now + 2 * 60 * 60 * 1000));
+    f.elements.description.value = 'Hạn chế bay khẩn cấp 2 giờ theo chỉ đạo điều hành không phận.';
+    notice('Đã điền nhanh mẫu UVR/TFR khẩn cấp (2 giờ).');
+  };
+}
+if ($('#fillSafetyPreset')) {
+  $('#fillSafetyPreset').onclick = () => {
+    const f = $('#safetyForm');
+    if (!f.elements.code.value) f.elements.code.value = 'URBAN-STD-' + String(Date.now()).slice(-4);
+    if (!f.elements.name.value) f.elements.name.value = 'Ngưỡng an toàn tiêu chuẩn đô thị';
+    f.elements.horizontalSeparationM.value = '50';
+    f.elements.verticalSeparationM.value = '20';
+    f.elements.timeBufferSec.value = '60';
+    f.elements.maxAllowedAltitudeM.value = '120';
+    f.elements.autoApproveMaxAltitudeM.value = '50';
+    f.elements.allowAutoApproveGreenZone.value = 'true';
+    f.elements.requireCertForRestricted.value = 'true';
+    if (!f.elements.description.value) f.elements.description.value = 'Khoảng cách tách biệt tối thiểu 50m ngang / 20m dọc; trần bay tối đa 120m AGL; auto-approve vùng xanh <= 50m.';
+    notice('Đã nạp thông số ngưỡng an toàn chuẩn.');
+  };
+}
 
 $('#dronePreset').onclick = () => {
   const form = $('#droneForm');
@@ -823,6 +951,17 @@ $('#list').addEventListener('click', event => {
     const generation = state.generation;
     const row = state.rows.find(item => item.id === button.dataset.id), action = button.dataset.action;
     if (!row) return;
+    if (action === 'view-crew') {
+      const result = await api('/crew?operatorId=' + encodeURIComponent(row.id) + '&size=100&isActive=true');
+      if (state.tab !== 'users' || generation !== state.generation) return;
+      const items = result.content || [];
+      $('#crewDialogSubtitle').textContent = `Doanh nghiệp: ${row.companyName || row.fullName} (${row.taxCode || row.username})`;
+      $('#crewDialogContent').innerHTML = items.length
+        ? `<table><thead><tr><th>Họ tên / CCCD</th><th>Liên hệ</th><th>Chứng chỉ cơ bản</th><th>Hết hạn</th></tr></thead><tbody>${items.map(c => `<tr><td><b>${escape(c.fullName)}</b>${c.identityNumber ? `<small>CCCD: ${escape(c.identityNumber)}</small>` : ''}</td><td>${escape(c.phone || '—')}<small>${escape(c.email || '')}</small></td><td>${c.certificateType ? `<span class="badge APPROVED">${escape(c.certificateType)}</span> ` : ''}${escape(c.certificateCode || 'Chưa khai báo')}</td><td>${escape(c.certificateExpiry || '—')}</td></tr>`).join('')}</tbody></table>`
+        : '<p class="empty">Doanh nghiệp này chưa khai báo nhân sự Crew nào.</p>';
+      $('#crewDialog').showModal();
+      return;
+    }
     if (action === 'toggle-pause') {
       const wasPaused = state.pausedFlights.has(row.id);
       const commandType = wasPaused ? 'RESUME_MISSION' : 'HOLD_POSITION';
@@ -881,11 +1020,15 @@ $('#list').addEventListener('click', event => {
       $('#reviewForm').reset(); $('#reviewDialog').showModal(); return;
     }
     if (action === 'edit') {
-      const form = $('#' + {drones: 'drone', crew: 'crew', users: 'user', roles: 'role', geozones: 'geozone'}[state.tab] + 'Form');
+      const form = $('#' + {drones: 'drone', crew: 'crew', users: 'user', roles: 'role', geozones: 'geozone', safety: 'safety'}[state.tab] + 'Form');
       const values = {...row, roleId: row.role?.id};
       if (state.tab === 'geozones') {
         values.effectiveFrom = row.effectiveFrom ? formatLocalDateTime(new Date(row.effectiveFrom)) : '';
         values.effectiveTo = row.effectiveTo ? formatLocalDateTime(new Date(row.effectiveTo)) : '';
+      }
+      if (state.tab === 'safety') {
+        values.allowAutoApproveGreenZone = String(Boolean(row.allowAutoApproveGreenZone));
+        values.requireCertForRestricted = String(Boolean(row.requireCertForRestricted));
       }
       if (state.tab === 'drones') $('#droneFormCard').hidden = false;
       for (const input of form.elements) if (input.name && input.type !== 'password') input.value = values[input.name] ?? '';
@@ -893,7 +1036,7 @@ $('#list').addEventListener('click', event => {
       form.scrollIntoView({behavior: 'smooth'}); return;
     }
     if (['delete', 'cancel', 'lock'].includes(action) && !confirm('Xác nhận ' + button.textContent.toLowerCase() + '?')) return;
-    const path = '/' + state.tab + '/' + row.id;
+    const path = '/' + (state.tab === 'safety' ? 'safety-configs' : state.tab) + '/' + row.id;
     if (action === 'delete') await api(path, 'DELETE');
     else if (action.startsWith('status:')) {
       const nextStatus = action.split(':')[1];
@@ -927,6 +1070,7 @@ $('#reviewDialog').addEventListener('cancel', event => {
   else state.review = null;
 });
 $('#deliveryClose').onclick = () => $('#deliveryDialog').close();
+if ($('#crewDialogClose')) $('#crewDialogClose').onclick = () => $('#crewDialog').close();
 let trackerIsFullscreen = false;
 function setTrackerFullscreen(expanded) {
   trackerIsFullscreen = Boolean(expanded);
@@ -994,14 +1138,31 @@ $('#exportFlightsCsv').onclick = () => run(async () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
+if ($('#exportLogsCsv')) {
+  $('#exportLogsCsv').onclick = () => run(async () => {
+    const params = new URLSearchParams({isActive: $('#activeFilter').value});
+    const kw = $('#keyword').value.trim();
+    if (kw) params.set('keyword', kw);
+    if ($('#logActionFilter')?.value) params.set('type', $('#logActionFilter').value);
+    const res = await fetch('/api/logs/export.csv?' + params, {credentials: 'same-origin'});
+    if (!res.ok) throw new Error('Không xuất được báo cáo Nhật ký CSV');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'utm-system-logs.csv';
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+}
+
 $('#clearLogs').onclick = () => run(async () => {
   if (confirm('Xóa mềm nhật ký hiện tại?')) { await api('/logs/clear', 'DELETE'); await load(); }
 });
 $('#refresh').onclick = () => run(async () => { await choices(); await load(); });
 $('#search').onclick = () => run(async () => { state.page = 0; await load(); });
 $('#keyword').onkeydown = event => { if (event.key === 'Enter') $('#search').click(); };
-for (const selector of ['#activeFilter', '#lockedFilter', '#flightFilter', '#integrationFilter', '#sortFilter', '#sizeFilter'])
-  $(selector).onchange = () => $('#search').click();
+for (const selector of ['#activeFilter', '#lockedFilter', '#flightFilter', '#integrationFilter', '#zoneTypeFilter', '#zoneCategoryFilter', '#logActionFilter', '#sortFilter', '#sizeFilter'])
+  if ($(selector)) $(selector).onchange = () => $('#search').click();
 $('#previous').onclick = () => run(async () => { state.page = Math.max(0, state.page - 1); await load(); });
 $('#next').onclick = () => run(async () => { if (state.page + 1 < state.totalPages) state.page++; await load(); });
 

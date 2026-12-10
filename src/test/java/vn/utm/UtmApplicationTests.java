@@ -677,4 +677,67 @@ class UtmApplicationTests {
                 .andExpect(jsonPath("$.flightPlan.crewMemberId").value(crewId))
                 .andExpect(jsonPath("$.flightPlan.assignedCertificateCode").value("CERT-BVLOS-2026"));
     }
+
+    @Test void managerSafetyConfigsDashboardAndLogReportsWork() throws Exception {
+        MockHttpSession manager = staff("MANAGER");
+        MockHttpSession admin = staff("ADMIN");
+        Account operator = register();
+
+        // 1. Seeded safety config is readable
+        mvc.perform(get("/api/safety-configs").session(manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)));
+
+        // 2. Only MANAGER can create/update/delete/restore safety configs
+        Map<String, Object> safetyReq = new HashMap<>(Map.of(
+                "code", "TEST-SAFE-" + UUID.randomUUID().toString().substring(0, 6),
+                "name", "Ngưỡng kiểm thử đô thị",
+                "horizontalSeparationM", 60.0,
+                "verticalSeparationM", 25.0,
+                "timeBufferSec", 90,
+                "maxAllowedAltitudeM", 120.0,
+                "autoApproveMaxAltitudeM", 45.0));
+        safetyReq.put("allowAutoApproveGreenZone", true);
+        safetyReq.put("requireCertForRestricted", true);
+
+        mvc.perform(post("/api/safety-configs").session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(safetyReq))).andExpect(status().isForbidden());
+        mvc.perform(post("/api/safety-configs").session(operator.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(safetyReq))).andExpect(status().isForbidden());
+
+        MvcResult createdCfg = mvc.perform(post("/api/safety-configs").session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(safetyReq))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.horizontalSeparationM").value(60.0))
+                .andExpect(jsonPath("$.autoApproveMaxAltitudeM").value(45.0)).andReturn();
+        String cfgId = mapper.readTree(createdCfg.getResponse().getContentAsString()).get("id").asText();
+
+        safetyReq.put("name", "Ngưỡng kiểm thử đã sửa");
+        mvc.perform(put("/api/safety-configs/{id}", cfgId).session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(safetyReq))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Ngưỡng kiểm thử đã sửa"));
+        mvc.perform(delete("/api/safety-configs/{id}", cfgId).session(manager)).andExpect(status().isNoContent());
+        mvc.perform(put("/api/safety-configs/{id}/restore", cfgId).session(manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.isActive").value(true));
+
+        // 3. Dashboard summary & flight keyword search
+        String droneId = createDrone(operator);
+        String serial = drones.findById(UUID.fromString(droneId)).orElseThrow().getSerialNumber();
+        submit(operator, plan(droneId));
+
+        mvc.perform(get("/api/dashboard/summary").session(manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.activeGeozones").value(org.hamcrest.Matchers.greaterThanOrEqualTo(3)))
+                .andExpect(jsonPath("$.activeSafetyConfigs").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)))
+                .andExpect(jsonPath("$.totalFlights").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)));
+        mvc.perform(get("/api/flights").param("keyword", serial).session(manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+
+        // 4. System logs summary, keyword/type search, and CSV export
+        mvc.perform(get("/api/logs/summary").session(manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalLogs").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)))
+                .andExpect(jsonPath("$.byAction.SAFETY_CONFIG_SAVE").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)));
+        mvc.perform(get("/api/logs").param("keyword", "SAFETY_CONFIG").session(manager)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)));
+        mvc.perform(get("/api/logs/export.csv").session(manager)).andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("log_id,created_at_utc,actor_username,actor_role,action_type,details")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("SAFETY_CONFIG_SAVE")));
+    }
 }
