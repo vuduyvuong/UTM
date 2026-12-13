@@ -77,4 +77,16 @@ public class CrewController {
     public CrewMemberResponse restore(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         return CrewMemberResponse.from(service.changeActive(id, true, auth.requireAccount(session)));
     }
+
+    @PutMapping("/{id}/verify")
+    @Operation(summary = "Xác thực chứng chỉ nhân sự Crew", description = "Chỉ MANAGER (Nhà nước). Duyệt (VERIFIED), từ chối (REJECTED) hoặc thu hồi (REVOKED).")
+    public CrewMemberResponse verify(@PathVariable UUID id, @RequestBody Map<String, String> body,
+            @Parameter(hidden = true) HttpSession session) {
+        String rawStatus = body == null ? null : body.get("status");
+        if (rawStatus == null || rawStatus.isBlank()) throw new IllegalArgumentException("Vui lòng chọn trạng thái xác thực");
+        vn.utm.common.enums.VerificationStatus status;
+        try { status = vn.utm.common.enums.VerificationStatus.valueOf(rawStatus.trim().toUpperCase(Locale.ROOT)); }
+        catch (IllegalArgumentException ex) { throw new IllegalArgumentException("Trạng thái xác thực không hợp lệ"); }
+        return CrewMemberResponse.from(service.verify(id, status, body.get("verificationNote"), auth.requireAccount(session)));
+    }
 }

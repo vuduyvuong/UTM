@@ -123,7 +123,11 @@ class UtmApplicationTests {
         MvcResult result = mvc.perform(post("/api/drones").session(account.session).contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(request)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.owner.passwordHash").doesNotExist()).andReturn();
-        return mapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        String droneId = mapper.readTree(result.getResponse().getContentAsString()).get("id").asText();
+        mvc.perform(put("/api/drones/{id}/review", droneId).session(staff("MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.uvin").isNotEmpty());
+        return droneId;
     }
 
     private Map<String, Object> plan(String droneId) throws Exception {
@@ -649,6 +653,10 @@ class UtmApplicationTests {
         mvc.perform(get("/api/crew").session(business.session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(1));
 
+        mvc.perform(put("/api/crew/{id}/verify", crewId).session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"VERIFIED\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.verificationStatus").value("VERIFIED"));
+
         // 3. Submit flight assigning Crew + certificate and verify Khối 2 (SIMULATION) & Khối 4 (MONITORING) integration
         String droneId = createDrone(business);
         Map<String, Object> flightBody = new HashMap<>(plan(droneId));
@@ -739,5 +747,60 @@ class UtmApplicationTests {
         mvc.perform(get("/api/logs/export.csv").session(manager)).andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("log_id,created_at_utc,actor_username,actor_role,action_type,details")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("SAFETY_CONFIG_SAVE")));
+    }
+
+    @Test void managerRegistryApprovalForUavAndCrewCertificatesWorks() throws Exception {
+        MockHttpSession manager = staff("MANAGER");
+        MockHttpSession admin = staff("ADMIN");
+        Map<String, Object> regReq = businessRegistration();
+        MvcResult regRes = mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(regReq))).andExpect(status().isCreated()).andReturn();
+        String bizId = mapper.readTree(regRes.getResponse().getContentAsString()).get("id").asText();
+        Account business = new Account(bizId, regReq.get("username").toString(),
+                (MockHttpSession) regRes.getRequest().getSession(false));
+
+        // 1. New UAV starts PENDING and cannot submit flight until Manager approves & issues UVIN
+        Map<String, Object> droneReq = Map.of("serialNumber", "REG-" + UUID.randomUUID(),
+                "model", "DJI M350", "droneType", "MULTIROTOR", "maxFlightTime", 45, "maxSpeed", 20);
+        MvcResult droneRes = mvc.perform(post("/api/drones").session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(droneReq))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.registrationStatus").value("PENDING")).andReturn();
+        String droneId = mapper.readTree(droneRes.getResponse().getContentAsString()).get("id").asText();
+
+        mvc.perform(post("/api/flights").session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(plan(droneId)))).andExpect(status().isBadRequest());
+
+        // Only MANAGER can review UAV
+        mvc.perform(put("/api/drones/{id}/review", droneId).session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
+        mvc.perform(put("/api/drones/{id}/review", droneId).session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registrationStatus").value("APPROVED"))
+                .andExpect(jsonPath("$.uvin").value(org.hamcrest.Matchers.startsWith("VN-UAV-")));
+
+        // 2. New Crew starts PENDING and cannot be assigned to flight until Manager verifies
+        Map<String, Object> crewReq = Map.of("fullName", "Lê Phi Công", "certificateCode", "RPIC-999", "certificateType", "RPIC");
+        MvcResult crewRes = mvc.perform(post("/api/crew").session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(crewReq))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.verificationStatus").value("PENDING")).andReturn();
+        String crewId = mapper.readTree(crewRes.getResponse().getContentAsString()).get("id").asText();
+
+        Map<String, Object> flightWithPendingCrew = new HashMap<>(plan(droneId));
+        flightWithPendingCrew.put("crewMemberId", crewId);
+        mvc.perform(post("/api/flights").session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(flightWithPendingCrew))).andExpect(status().isBadRequest());
+
+        mvc.perform(put("/api/crew/{id}/verify", crewId).session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"VERIFIED\"}")).andExpect(status().isForbidden());
+        mvc.perform(put("/api/crew/{id}/verify", crewId).session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"VERIFIED\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.verificationStatus").value("VERIFIED"));
+
+        // 3. Revoking UAV blocks new flight submissions
+        mvc.perform(put("/api/drones/{id}/review", droneId).session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"REVOKED\",\"reviewNote\":\"Vi phạm vùng cấm\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registrationStatus").value("REVOKED"));
+        mvc.perform(post("/api/flights").session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(plan(droneId)))).andExpect(status().isBadRequest());
     }
 }

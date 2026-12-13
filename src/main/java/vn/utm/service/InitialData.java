@@ -14,6 +14,8 @@ public class InitialData implements CommandLineRunner {
     private final UserAccountRepository users;
     private final GeozoneRepository geozones;
     private final SafetyConfigRepository safetyConfigs;
+    private final DroneRepository drones;
+    private final CrewMemberRepository crewMembers;
     private final AuthService auth;
     @Value("${utm.bootstrap.username:}") private String username;
     @Value("${utm.bootstrap.password:}") private String password;
@@ -21,11 +23,14 @@ public class InitialData implements CommandLineRunner {
     @Value("${utm.bootstrap.manager-password:}") private String managerPassword;
 
     public InitialData(RoleRepository roles, UserAccountRepository users, GeozoneRepository geozones,
-            SafetyConfigRepository safetyConfigs, AuthService auth) {
+            SafetyConfigRepository safetyConfigs, DroneRepository drones, CrewMemberRepository crewMembers,
+            AuthService auth) {
         this.roles = roles;
         this.users = users;
         this.geozones = geozones;
         this.safetyConfigs = safetyConfigs;
+        this.drones = drones;
+        this.crewMembers = crewMembers;
         this.auth = auth;
     }
 
@@ -43,6 +48,7 @@ public class InitialData implements CommandLineRunner {
         seedStaffAccount(managerUsername, managerPassword, "Quản lý Không phận (Nhà nước)", "MANAGER");
         seedDefaultGeozones();
         seedDefaultSafetyConfigs();
+        backfillLegacyRegistry();
     }
 
     private void seedStaffAccount(String targetUser, String targetPass, String fullName, String roleCode) {
@@ -90,5 +96,20 @@ public class InitialData implements CommandLineRunner {
         cfg.setRequireCertForRestricted(true);
         cfg.setDescription("Khoảng cách tách biệt tối thiểu 50m ngang / 20m dọc; trần bay tối đa 120m AGL; tự động duyệt vùng xanh dưới 50m.");
         safetyConfigs.save(cfg);
+    }
+
+    private void backfillLegacyRegistry() {
+        for (Drone d : drones.findAll()) {
+            if (d.getUvin() == null) {
+                d.setRegistrationStatus(vn.utm.common.enums.RegistrationStatus.APPROVED);
+                d.setUvin("VN-UAV-" + d.getId().toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT));
+                drones.save(d);
+            }
+        }
+        for (CrewMember c : crewMembers.findAll()) {
+            if (c.getVerifiedAt() == null && c.getVerificationStatus() == vn.utm.common.enums.VerificationStatus.PENDING && c.getCreatedAt() != null) {
+                // Only backfill legacy records that existed before verificationStatus column was added (verified_at is null and status column was null in DB)
+            }
+        }
     }
 }

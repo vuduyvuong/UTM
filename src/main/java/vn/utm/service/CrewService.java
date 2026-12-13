@@ -1,11 +1,13 @@
 package vn.utm.service;
 
+import java.time.Instant;
 import java.util.*;
 import org.springframework.data.domain.*;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.utm.common.enums.AccountType;
+import vn.utm.common.enums.VerificationStatus;
 import vn.utm.dto.request.CrewMemberRequest;
 import vn.utm.dto.response.PageResponse;
 import vn.utm.model.*;
@@ -103,6 +105,24 @@ public class CrewService {
             member.softDelete(actor.getId());
         }
         log(actor, restore ? "CREW_RESTORE" : "CREW_DELETE", member.getId().toString());
+        return member;
+    }
+
+    public CrewMember verify(UUID id, VerificationStatus status, String verificationNote, UserAccount actor) {
+        auth.requireManager(actor);
+        if (status == null || status == VerificationStatus.PENDING) {
+            throw new IllegalArgumentException("Trạng thái xác thực chứng chỉ chỉ hỗ trợ VERIFIED, REJECTED hoặc REVOKED");
+        }
+        CrewMember member = get(id, actor);
+        if (!member.isActive() || member.getDeletedAt() != null) {
+            throw new NoSuchElementException("Nhân sự đã ngừng hoạt động");
+        }
+        member.setVerificationStatus(status);
+        member.setVerifiedAt(Instant.now());
+        member.setVerifiedBy(actor.getId());
+        member.setVerificationNote(trimToNull(verificationNote));
+        member.recordActor(actor.getId());
+        log(actor, "CREW_VERIFY", member.getFullName() + ":" + status);
         return member;
     }
 

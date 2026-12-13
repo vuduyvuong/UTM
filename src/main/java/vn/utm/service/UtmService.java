@@ -5,6 +5,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.utm.common.enums.AccountType;
 import vn.utm.common.enums.FlightStatus;
+import vn.utm.common.enums.RegistrationStatus;
+import vn.utm.common.enums.VerificationStatus;
 import vn.utm.dto.request.*;
 import vn.utm.model.*;
 import vn.utm.repository.*;
@@ -202,6 +204,8 @@ public class UtmService {
         if (Duration.between(request.startTime(), request.endTime()).compareTo(Duration.ofMinutes(drone.getMaxFlightTime())) > 0)
             throw new IllegalArgumentException("Thời lượng vượt khả năng bay của drone");
         if (drone.getDroneType() == null) throw new IllegalArgumentException("Vui lòng khai báo loại UAV trước khi nộp kế hoạch");
+        if (drone.getRegistrationStatus() != RegistrationStatus.APPROVED)
+            throw new IllegalArgumentException("UAV chưa được Manager phê duyệt định danh (UVIN)");
         if (!request.startTime().isAfter(Instant.now())) throw new IllegalArgumentException("Cất cánh phải ở tương lai");
         if (hasOverlappingFlight(drone.getId(), request.startTime(), request.endTime()))
             throw new IllegalArgumentException("UAV " + drone.getSerialNumber() + " đã có kế hoạch trùng thời gian");
@@ -214,6 +218,8 @@ public class UtmService {
             CrewMember member = live(crewMembers.findById(request.crewMemberId())
                     .orElseThrow(() -> new NoSuchElementException("Không tìm thấy nhân sự Crew")));
             if (!member.getOperator().getId().equals(actor.getId())) auth.deny();
+            if (member.getVerificationStatus() != VerificationStatus.VERIFIED)
+                throw new IllegalArgumentException("Chứng chỉ của nhân sự Crew chưa được Manager xác thực");
             if (member.getCertificateExpiry() != null
                     && member.getCertificateExpiry().isBefore(LocalDate.now(ZoneOffset.UTC))) {
                 throw new IllegalArgumentException("Chứng chỉ của nhân sự Crew đã hết hạn");
@@ -346,6 +352,24 @@ public class UtmService {
     public SystemLog log(UUID id, UserAccount actor) {
         auth.requireStaff(actor);
         return logs.findById(id).orElseThrow(() -> new NoSuchElementException("Không tìm thấy nhật ký"));
+    }
+
+    public Drone reviewDrone(UUID id, RegistrationStatus status, String reviewNote, UserAccount actor) {
+        auth.requireManager(actor);
+        if (status == null || status == RegistrationStatus.PENDING) {
+            throw new IllegalArgumentException("Trạng thái thẩm định UAV chỉ hỗ trợ APPROVED, REJECTED hoặc REVOKED");
+        }
+        Drone drone = live(drone(id, actor));
+        drone.setRegistrationStatus(status);
+        if (status == RegistrationStatus.APPROVED && (drone.getUvin() == null || drone.getUvin().isBlank())) {
+            drone.setUvin("VN-UAV-" + drone.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT));
+        }
+        drone.setReviewedAt(Instant.now());
+        drone.setReviewedBy(actor.getId());
+        drone.setReviewNote(trimToNull(reviewNote));
+        drone.recordActor(actor.getId());
+        log(actor, "DRONE_REVIEW", drone.getSerialNumber() + ":" + status + (drone.getUvin() != null ? ":" + drone.getUvin() : ""));
+        return drone;
     }
 
     public void clearLogs(UserAccount actor) {

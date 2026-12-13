@@ -91,6 +91,11 @@ public class QueryService {
             String keyword = "%" + serialNumber.toLowerCase(Locale.ROOT) + "%";
             spec = spec.and((root, query, cb) -> cb.like(cb.lower(root.get("serialNumber")), keyword));
         }
+        String regStatus = params.get("registrationStatus");
+        if (regStatus != null && !regStatus.isBlank()) {
+            vn.utm.common.enums.RegistrationStatus parsed = vn.utm.common.enums.RegistrationStatus.valueOf(regStatus.trim().toUpperCase(Locale.ROOT));
+            spec = spec.and((root, query, cb) -> cb.equal(root.get("registrationStatus"), parsed));
+        }
         return PageResponse.from(drones.findAll(spec, pageable(params, Set.of("createdAt", "updatedAt", "serialNumber", "model"))));
     }
 

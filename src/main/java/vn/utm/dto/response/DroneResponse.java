@@ -17,7 +17,12 @@ public record DroneResponse(
         String model,
         DroneType droneType,
         Integer maxFlightTime,
-        Double maxSpeed) {
+        Double maxSpeed,
+        String uvin,
+        RegistrationStatus registrationStatus,
+        Instant reviewedAt,
+        UUID reviewedBy,
+        String reviewNote) {
     public static DroneResponse from(Drone entity) {
         if (entity == null) return null;
         return new DroneResponse(
@@ -34,6 +39,11 @@ public record DroneResponse(
                 entity.getModel(),
                 entity.getDroneType(),
                 entity.getMaxFlightTime(),
-                entity.getMaxSpeed());
+                entity.getMaxSpeed(),
+                entity.getUvin(),
+                entity.getRegistrationStatus(),
+                entity.getReviewedAt(),
+                entity.getReviewedBy(),
+                entity.getReviewNote());
     }
 }

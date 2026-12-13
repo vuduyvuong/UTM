@@ -179,6 +179,15 @@ async function enter(me) {
   $('#nav [data-tab="geozones"]').textContent = manager() ? '⛔ Quản lý không phận' : '⛔ Vùng cấm bay';
   $('#nav [data-tab="drones"]').textContent = staff() ? '◎ Quản lý phương tiện' : '◎ Phương tiện của tôi';
   $('#nav [data-tab="logs"]').textContent = staff() ? '≡ Nhật ký & Báo cáo' : '≡ Lịch sử của tôi';
+  if (manager()) {
+    const managerNavOrder = ['drones', 'users', 'geozones', 'safety', 'flights', 'monitoring', 'logs', 'integrations'];
+    const nav = $('#nav');
+    managerNavOrder.forEach(name => nav.append(nav.querySelector(`[data-tab="${name}"]`)));
+  } else if (admin()) {
+    const adminNavOrder = ['drones', 'users', 'roles', 'geozones', 'safety', 'flights', 'monitoring', 'logs', 'integrations'];
+    const nav = $('#nav');
+    adminNavOrder.forEach(name => nav.append(nav.querySelector(`[data-tab="${name}"]`)));
+  }
   await choices();
   if (generation !== state.generation) return;
   await loadStaffSummary();
@@ -268,6 +277,7 @@ async function tab(name) {
   $('#lockedFilter').hidden = name !== 'users';
   if ($('#zoneTypeFilter')) { $('#zoneTypeFilter').value = ''; $('#zoneTypeFilter').hidden = name !== 'geozones'; }
   if ($('#zoneCategoryFilter')) { $('#zoneCategoryFilter').value = ''; $('#zoneCategoryFilter').hidden = name !== 'geozones'; }
+  if ($('#droneRegFilter')) { $('#droneRegFilter').value = ''; $('#droneRegFilter').hidden = name !== 'drones'; }
   if ($('#logActionFilter')) { $('#logActionFilter').value = ''; $('#logActionFilter').hidden = !(name === 'logs' && staff()); }
   $('#flightFilter').value = name === 'flights' && admin() ? 'PENDING' : '';
   $('#flightFilter').hidden = name !== 'flights';
@@ -377,12 +387,72 @@ function deliveryDetails(row) {
   return `<article class="delivery-record"><h3>${escape(targetLabels[row.target] || row.target)} · ${escape(deliveryLabels[row.status] || row.status)}</h3><p>${escape(row.eventType)} · ${escape(row.attempts)} lần gửi</p><p>Mã bản tin: ${escape(row.id)}</p>${row.deliveredAt ? `<p>Tiếp nhận: ${escape(formatTime(row.deliveredAt))}</p>` : ''}${row.lastError ? `<p class="delivery-error">${escape(row.lastError)}</p>` : ''}${row.receipt ? `<p>Phản hồi: ${escape(row.receipt)}</p>` : ''}<details><summary>Dữ liệu chuyển đi</summary><pre>${escape(prettyJson(row.payloadJson))}</pre></details></article>`;
 }
 
+function renderCrewDirectory(items, subtitle, includeOperator = false, onVerify = null) {
+  const certificateState = member => {
+    if (!member.certificateCode && !member.certificateType) return {label: 'Chưa khai báo chứng chỉ', tone: 'missing'};
+    if (!member.certificateExpiry) return {label: 'Chưa rõ hạn', tone: 'neutral'};
+    const expiry = new Date(`${member.certificateExpiry}T00:00:00`);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const daysLeft = Math.round((expiry - today) / 86400000);
+    if (daysLeft < 0) return {label: 'Đã hết hạn', tone: 'expired'};
+    if (daysLeft <= 30) return {label: 'Sắp hết hạn', tone: 'soon'};
+    return {label: 'Còn hiệu lực', tone: 'valid'};
+  };
+  const vMeta = {
+    PENDING: {label: 'Chờ xác thực', tone: 'soon'},
+    VERIFIED: {label: 'Đã xác thực', tone: 'valid'},
+    REJECTED: {label: 'Từ chối', tone: 'expired'},
+    REVOKED: {label: 'Đã thu hồi', tone: 'expired'}
+  };
+  const certificateStates = items.map(certificateState);
+  const certifiedCount = items.filter(member => member.certificateCode || member.certificateType).length;
+  const attentionCount = certificateStates.filter(status => ['missing', 'expired', 'soon'].includes(status.tone)).length;
+  const showVerifyCol = manager() && typeof onVerify === 'function';
+  $('#crewDialogSubtitle').textContent = subtitle;
+  $('#crewDialogSummary').innerHTML = `
+    <div class="crew-stat"><span>Tổng nhân sự</span><b>${items.length}</b></div>
+    <div class="crew-stat"><span>Đã khai báo chứng chỉ</span><b>${certifiedCount}</b></div>
+    <div class="crew-stat"><span>Cần rà soát</span><b>${attentionCount}</b></div>`;
+  $('#crewDialogContent').innerHTML = items.length
+    ? `<div class="crew-directory-table-wrap"><table class="crew-directory-table" aria-label="Danh sách nhân sự Crew"><thead><tr><th>Phi công</th><th>Liên hệ</th><th>Chứng chỉ</th><th>Tình trạng &amp; Xác thực</th>${showVerifyCol ? '<th>Thẩm định</th>' : ''}</tr></thead><tbody>${items.map((member, index) => {
+        const status = certificateStates[index];
+        const vs = member.verificationStatus || 'PENDING';
+        const vm = vMeta[vs] || vMeta.PENDING;
+        const expiryLabel = member.certificateExpiry
+          ? new Date(`${member.certificateExpiry}T00:00:00`).toLocaleDateString('vi-VN')
+          : 'Chưa khai báo ngày hết hạn';
+        const operator = includeOperator && member.operatorName ? `<small>Đơn vị · ${escape(member.operatorName)}</small>` : '';
+        const verifyCell = showVerifyCol
+          ? `<td><div class="crew-verify-actions">${vs !== 'VERIFIED' ? `<button type="button" class="primary" data-crew-verify="VERIFIED" data-crew-id="${escape(member.id)}">✓ Xác thực</button>` : ''}${vs === 'PENDING' ? `<button type="button" data-crew-verify="REJECTED" data-crew-id="${escape(member.id)}">✕ Từ chối</button>` : ''}${vs === 'VERIFIED' ? `<button type="button" class="danger" data-crew-verify="REVOKED" data-crew-id="${escape(member.id)}">⛔ Thu hồi</button>` : ''}</div></td>`
+          : '';
+        return `<tr><td><b>${escape(member.fullName)}</b>${operator}${member.identityNumber ? `<small>CCCD/CMND · ${escape(member.identityNumber)}</small>` : '<small>Chưa khai báo số giấy tờ</small>'}</td><td>${escape(member.phone || 'Chưa có số điện thoại')}<small>${escape(member.email || 'Chưa có email')}</small></td><td>${member.certificateType ? `<span class="crew-cert-type">${escape(member.certificateType)}</span>` : ''}<b>${escape(member.certificateCode || 'Chưa có mã chứng chỉ')}</b><small>${member.certificateExpiry ? `Hết hạn · ${escape(expiryLabel)}` : expiryLabel}</small></td><td><div class="crew-status-stack"><span class="crew-cert-status ${status.tone}">${status.label}</span><span class="crew-cert-status ${vm.tone}">${vm.label}</span></div>${member.verificationNote ? `<small>Ghi chú · ${escape(member.verificationNote)}</small>` : ''}</td>${verifyCell}</tr>`;
+      }).join('')}</tbody></table></div>`
+    : '<div class="crew-empty"><b>Chưa có nhân sự Crew</b><p>Chưa có phi công nào được khai báo trong phạm vi này.</p></div>';
+  if (showVerifyCol) {
+    $('#crewDialogContent').querySelectorAll('[data-crew-verify]').forEach(btn => {
+      btn.onclick = () => onVerify(btn.dataset.crewId, btn.dataset.crewVerify, btn);
+    });
+  }
+}
+
 function renderRow(row) {
   const id = row.id;
   const active = row.isActive && !row.deletedAt;
   const detail = `<small>${escape(id)}</small>`;
   if (state.tab === 'drones') {
-    return `<td>${escape(row.serialNumber)}${detail}</td><td>${escape(row.model)}<small>${escape(droneTypes[row.droneType] || 'Chưa khai báo loại')}</small><small>${escape(row.owner.companyName || row.owner.fullName)}</small></td><td>${row.maxFlightTime} phút · ${row.maxSpeed} m/s</td><td>${active ? actionButton('edit', id, 'Sửa') + actionButton('delete', id, 'Xóa mềm') : actionButton('restore', id, 'Khôi phục')}</td>`;
+    const reg = row.registrationStatus || 'PENDING';
+    const regLabels = {PENDING: 'Chờ duyệt UVIN', APPROVED: 'Đã cấp UVIN', REJECTED: 'Từ chối', REVOKED: 'Đã thu hồi'};
+    const regClass = reg === 'APPROVED' ? 'APPROVED' : reg === 'PENDING' ? 'PENDING' : 'REJECTED';
+    const uvinStr = row.uvin ? `<b>UVIN: ${escape(row.uvin)}</b>` : '<small>Chưa cấp mã UVIN</small>';
+    const noteStr = row.reviewNote ? `<small>Ghi chú: ${escape(row.reviewNote)}</small>` : '';
+    const mgrActions = manager() && active
+      ? (reg !== 'APPROVED' ? actionButton('drone-review:APPROVED', id, '✓ Duyệt & Cấp UVIN') : '')
+        + (reg === 'PENDING' ? actionButton('drone-review:REJECTED', id, '✕ Từ chối') : '')
+        + (reg === 'APPROVED' ? actionButton('drone-review:REVOKED', id, '⛔ Thu hồi mã') : '')
+      : '';
+    const actions = (active ? actionButton('edit', id, 'Sửa') + actionButton('delete', id, 'Xóa mềm') : actionButton('restore', id, 'Khôi phục')) + mgrActions;
+    return `<td>${escape(row.serialNumber)}${detail}${uvinStr}<div><span class="badge ${regClass}">${regLabels[reg] || reg}</span></div>${noteStr}</td><td>${escape(row.model)}<small>${escape(droneTypes[row.droneType] || 'Chưa khai báo loại')}</small><small>${escape(row.owner.companyName || row.owner.fullName)}</small></td><td>${row.maxFlightTime} phút · ${row.maxSpeed} m/s</td><td>${actions}</td>`;
   }
   if (state.tab === 'flights') {
     let actions = '';
@@ -484,6 +554,7 @@ async function load() {
   const keyword = $('#keyword').value.trim();
   if (keyword && requestedTab === 'drones') { path += '/search'; params.set('serialNumber', keyword); }
   if (keyword && ['users', 'geozones', 'crew', 'safety', 'flights', 'logs'].includes(requestedTab)) params.set('keyword', keyword);
+  if (requestedTab === 'drones' && $('#droneRegFilter')?.value) params.set('registrationStatus', $('#droneRegFilter').value);
   if (requestedTab === 'geozones') {
     if ($('#zoneTypeFilter')?.value) params.set('zoneType', $('#zoneTypeFilter').value);
     if ($('#zoneCategoryFilter')?.value) params.set('category', $('#zoneCategoryFilter').value);
@@ -951,14 +1022,33 @@ $('#list').addEventListener('click', event => {
     const generation = state.generation;
     const row = state.rows.find(item => item.id === button.dataset.id), action = button.dataset.action;
     if (!row) return;
+    if (action && action.startsWith('drone-review:')) {
+      const nextStatus = action.split(':')[1];
+      const reviewNote = nextStatus === 'APPROVED'
+        ? (prompt('Ghi chú duyệt định danh UAV (tùy chọn):', '') ?? null)
+        : prompt(`Nhập lý do ${nextStatus === 'REJECTED' ? 'từ chối' : 'thu hồi mã UVIN'}:`);
+      if (reviewNote === null) return;
+      await api('/drones/' + row.id + '/review', 'PUT', {status: nextStatus, reviewNote});
+      await load();
+      notice(`Đã cập nhật trạng thái UAV: ${nextStatus}.`);
+      return;
+    }
     if (action === 'view-crew') {
-      const result = await api('/crew?operatorId=' + encodeURIComponent(row.id) + '&size=100&isActive=true');
-      if (state.tab !== 'users' || generation !== state.generation) return;
-      const items = result.content || [];
-      $('#crewDialogSubtitle').textContent = `Doanh nghiệp: ${row.companyName || row.fullName} (${row.taxCode || row.username})`;
-      $('#crewDialogContent').innerHTML = items.length
-        ? `<table><thead><tr><th>Họ tên / CCCD</th><th>Liên hệ</th><th>Chứng chỉ cơ bản</th><th>Hết hạn</th></tr></thead><tbody>${items.map(c => `<tr><td><b>${escape(c.fullName)}</b>${c.identityNumber ? `<small>CCCD: ${escape(c.identityNumber)}</small>` : ''}</td><td>${escape(c.phone || '—')}<small>${escape(c.email || '')}</small></td><td>${c.certificateType ? `<span class="badge APPROVED">${escape(c.certificateType)}</span> ` : ''}${escape(c.certificateCode || 'Chưa khai báo')}</td><td>${escape(c.certificateExpiry || '—')}</td></tr>`).join('')}</tbody></table>`
-        : '<p class="empty">Doanh nghiệp này chưa khai báo nhân sự Crew nào.</p>';
+      const subtitle = `Doanh nghiệp: ${row.companyName || row.fullName} (${row.taxCode || row.username})`;
+      const loadAndRenderCrew = async () => {
+        const items = await allPages('/crew?operatorId=' + encodeURIComponent(row.id) + '&isActive=true');
+        if (state.tab !== 'users' || generation !== state.generation) return;
+        renderCrewDirectory(items, subtitle, false, (crewId, st, btn) => run(async () => {
+          const note = st === 'VERIFIED'
+            ? (prompt('Ghi chú xác thực (tùy chọn):', '') ?? null)
+            : prompt('Nhập lý do từ chối / thu hồi:');
+          if (note === null) return;
+          await api('/crew/' + crewId + '/verify', 'PUT', {status: st, verificationNote: note});
+          await loadAndRenderCrew();
+          notice('Đã cập nhật trạng thái xác thực chứng chỉ Crew.');
+        }, btn));
+      };
+      await loadAndRenderCrew();
       $('#crewDialog').showModal();
       return;
     }
@@ -1161,7 +1251,7 @@ $('#clearLogs').onclick = () => run(async () => {
 $('#refresh').onclick = () => run(async () => { await choices(); await load(); });
 $('#search').onclick = () => run(async () => { state.page = 0; await load(); });
 $('#keyword').onkeydown = event => { if (event.key === 'Enter') $('#search').click(); };
-for (const selector of ['#activeFilter', '#lockedFilter', '#flightFilter', '#integrationFilter', '#zoneTypeFilter', '#zoneCategoryFilter', '#logActionFilter', '#sortFilter', '#sizeFilter'])
+for (const selector of ['#activeFilter', '#droneRegFilter', '#lockedFilter', '#flightFilter', '#integrationFilter', '#zoneTypeFilter', '#zoneCategoryFilter', '#logActionFilter', '#sortFilter', '#sizeFilter'])
   if ($(selector)) $(selector).onchange = () => $('#search').click();
 $('#previous').onclick = () => run(async () => { state.page = Math.max(0, state.page - 1); await load(); });
 $('#next').onclick = () => run(async () => { if (state.page + 1 < state.totalPages) state.page++; await load(); });

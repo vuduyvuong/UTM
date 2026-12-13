@@ -279,6 +279,7 @@
       <div class="portal-toolbar">
         <input id="keyword" placeholder="Tìm số sê-ri" aria-label="Từ khóa tìm kiếm">
         <select id="activeFilter" aria-label="Trạng thái bản ghi"><option value="true">Đang hiệu lực</option><option value="false">Đã xóa mềm / ngừng hiệu lực</option></select>
+        <select id="droneRegFilter" aria-label="Lọc trạng thái định danh UAV" hidden><option value="">Tất cả trạng thái UVIN</option><option value="PENDING">PENDING · Chờ duyệt</option><option value="APPROVED">APPROVED · Đã cấp UVIN</option><option value="REJECTED">REJECTED · Từ chối</option><option value="REVOKED">REVOKED · Đã thu hồi</option></select>
         <select id="zoneTypeFilter" aria-label="Lọc loại vùng cấm" hidden><option value="">Tất cả loại vùng</option><option value="NFZ">NFZ · Cấm bay</option><option value="RESTRICTED">RESTRICTED · Hạn chế</option><option value="TFR_UVR">TFR_UVR · Khẩn cấp</option></select>
         <select id="zoneCategoryFilter" aria-label="Lọc tính chất vùng" hidden><option value="">Tất cả tính chất</option><option value="STATIC">STATIC · Tĩnh</option><option value="DYNAMIC">DYNAMIC · Động</option></select>
         <select id="logActionFilter" aria-label="Lọc loại hành động nhật ký" hidden><option value="">Tất cả hành động</option><option value="FLIGHT_SUBMIT">FLIGHT_SUBMIT · Nộp kế hoạch</option><option value="FLIGHT_STATUS">FLIGHT_STATUS · Đổi trạng thái bay</option><option value="FLIGHT_REVOKE">FLIGHT_REVOKE · Thu hồi phép bay</option><option value="GEOZONE_SAVE">GEOZONE_SAVE · Lưu không phận</option><option value="GEOZONE_DELETE">GEOZONE_DELETE · Xóa không phận</option><option value="SAFETY_CONFIG_SAVE">SAFETY_CONFIG_SAVE · Lưu ngưỡng an toàn</option><option value="DRONE_SAVE">DRONE_SAVE · Lưu UAV</option><option value="CREW_CREATE">CREW_CREATE · Thêm Crew</option><option value="USER_LOCK">USER_LOCK · Khóa tài khoản</option></select>
@@ -298,7 +299,14 @@
   <form id="reviewForm"><h2 id="reviewTitle">Xét duyệt kế hoạch</h2><p id="reviewRoute"></p><label>Ghi chú gửi người vận hành<textarea name="reviewNote" rows="4" maxlength="1000" placeholder="Kết quả xem xét hoặc lý do từ chối"></textarea></label><p class="muted">Duyệt nội bộ phục vụ mô phỏng. Hệ thống chưa tự kiểm tra xung đột chiến lược.</p><div class="portal-actions"><button type="submit" class="primary">Xác nhận</button><button type="button" id="reviewClose">Quay lại</button></div></form>
 </dialog>
 <dialog id="deliveryDialog" class="portal-dialog wide-dialog" aria-labelledby="deliveryTitle"><h2 id="deliveryTitle">Trạng thái chuyển kế hoạch</h2><div id="deliveryContent"></div><div class="portal-actions"><button type="button" id="deliveryClose">Đóng</button></div></dialog>
-<dialog id="crewDialog" class="portal-dialog wide-dialog" aria-labelledby="crewDialogTitle"><h2 id="crewDialogTitle">Nhân sự điều khiển (Crew)</h2><p class="muted" id="crewDialogSubtitle"></p><div id="crewDialogContent"></div><div class="portal-actions"><button type="button" id="crewDialogClose">Đóng</button></div></dialog>
+<dialog id="crewDialog" class="portal-dialog wide-dialog crew-directory-dialog" aria-labelledby="crewDialogTitle">
+  <header class="crew-directory-head">
+    <div><span class="eyebrow">HỒ SƠ NHÂN SỰ</span><h2 id="crewDialogTitle">Nhân sự điều khiển (Crew)</h2><p class="muted" id="crewDialogSubtitle"></p></div>
+  </header>
+  <div id="crewDialogSummary" class="crew-directory-summary" aria-live="polite"></div>
+  <div id="crewDialogContent" class="crew-directory-content"></div>
+  <div class="portal-actions"><button type="button" id="crewDialogClose">Đóng</button></div>
+</dialog>
 <dialog id="trackerDialog" class="portal-dialog" aria-labelledby="trackerTitle" style="width:min(1180px,94vw);max-width:94vw;height:min(820px,88vh);padding:16px;">
   <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap;">
     <h2 id="trackerTitle" style="margin:0;font-size:16px;">Theo dõi lộ trình &amp; UAV</h2>

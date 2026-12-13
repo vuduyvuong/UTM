@@ -22,7 +22,11 @@ public record CrewMemberResponse(
         String identityNumber,
         String certificateCode,
         String certificateType,
-        LocalDate certificateExpiry) {
+        LocalDate certificateExpiry,
+        vn.utm.common.enums.VerificationStatus verificationStatus,
+        Instant verifiedAt,
+        UUID verifiedBy,
+        String verificationNote) {
     public static CrewMemberResponse from(CrewMember c) {
         if (c == null) return null;
         return new CrewMemberResponse(
@@ -31,6 +35,7 @@ public record CrewMemberResponse(
                 c.getOperator() != null ? c.getOperator().getId() : null,
                 c.getOperator() != null ? c.getOperator().displayName() : null,
                 c.getFullName(), c.getPhone(), c.getEmail(), c.getIdentityNumber(),
-                c.getCertificateCode(), c.getCertificateType(), c.getCertificateExpiry());
+                c.getCertificateCode(), c.getCertificateType(), c.getCertificateExpiry(),
+                c.getVerificationStatus(), c.getVerifiedAt(), c.getVerifiedBy(), c.getVerificationNote());
     }
 }
