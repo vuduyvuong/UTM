@@ -9,20 +9,25 @@ import jakarta.validation.Valid;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 
+import vn.utm.dto.request.DeleteRequestDto;
 import vn.utm.dto.request.LoginRequest;
+import vn.utm.dto.request.ProfileUpdateRequest;
 import vn.utm.dto.request.RegisterRequest;
 import vn.utm.dto.response.AuthResponse;
 import vn.utm.model.UserAccount;
 import vn.utm.service.AuthService;
+import vn.utm.service.UtmService;
 
 @RestController
 @RequestMapping("/api/auth")
 @Tag(name = "Xác thực", description = "Đăng nhập tạo cookie phiên JSESSIONID; trình duyệt tự gửi cookie cho các API tiếp theo.")
 public class AuthController {
     private final AuthService auth;
+    private final UtmService utm;
 
-    public AuthController(AuthService auth) {
+    public AuthController(AuthService auth, UtmService utm) {
         this.auth = auth;
+        this.utm = utm;
     }
 
     @PostMapping("/register")
@@ -52,6 +57,26 @@ public class AuthController {
     @Operation(summary = "Xem tài khoản đang đăng nhập")
     public AuthResponse me(@Parameter(hidden = true) HttpSession session) {
         return AuthResponse.from(auth.requireAccount(session));
+    }
+
+    @PutMapping("/me")
+    @Operation(summary = "Cập nhật hồ sơ cá nhân", description = "Chủ tài khoản tự cập nhật họ tên, email, SĐT, ảnh đại diện, địa chỉ, thông tin doanh nghiệp và đổi mật khẩu.")
+    public AuthResponse updateMe(@Valid @RequestBody ProfileUpdateRequest request,
+            @Parameter(hidden = true) HttpSession session) {
+        return AuthResponse.from(utm.updateProfile(request, auth.requireAccount(session)));
+    }
+
+    @PostMapping("/me/request-delete")
+    @Operation(summary = "Gửi yêu cầu xóa tài khoản", description = "Chỉ OPERATOR; từ chối nếu còn kế hoạch bay chưa kết thúc.")
+    public AuthResponse requestDelete(@Valid @RequestBody(required = false) DeleteRequestDto request,
+            @Parameter(hidden = true) HttpSession session) {
+        return AuthResponse.from(utm.requestAccountDelete(request == null ? null : request.reason(), auth.requireAccount(session)));
+    }
+
+    @DeleteMapping("/me/request-delete")
+    @Operation(summary = "Hủy yêu cầu xóa tài khoản", description = "Chỉ OPERATOR.")
+    public AuthResponse cancelDeleteRequest(@Parameter(hidden = true) HttpSession session) {
+        return AuthResponse.from(utm.cancelAccountDeleteRequest(auth.requireAccount(session)));
     }
 
     @PostMapping("/logout")

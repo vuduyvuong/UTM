@@ -44,6 +44,12 @@ public class UserAccount extends BaseEntity {
     private boolean locked;
     @Column(nullable = false)
     private int loginFailCount;
+    private Boolean deleteRequested = false;
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.TIMESTAMP)
+    private Instant deleteRequestedAt;
+    private java.util.UUID deleteRequestedBy;
+    @Column(length = 500)
+    private String deleteRequestReason;
     public AccountType getAccountType() { return accountType == null ? AccountType.INDIVIDUAL : accountType; }
     public void setAccountType(AccountType accountType) { this.accountType = accountType; }
     public String getNationalId() { return nationalId; }
@@ -80,4 +86,18 @@ public class UserAccount extends BaseEntity {
     public void setLocked(boolean locked) { this.locked = locked; }
     public int getLoginFailCount() { return loginFailCount; }
     public void setLoginFailCount(int loginFailCount) { this.loginFailCount = loginFailCount; }
+    public boolean isDeleteRequested() { return Boolean.TRUE.equals(deleteRequested); }
+    public void setDeleteRequested(boolean deleteRequested) { this.deleteRequested = deleteRequested; }
+    public Instant getDeleteRequestedAt() { return deleteRequestedAt; }
+    public void setDeleteRequestedAt(Instant deleteRequestedAt) { this.deleteRequestedAt = deleteRequestedAt; }
+    public java.util.UUID getDeleteRequestedBy() { return deleteRequestedBy; }
+    public void setDeleteRequestedBy(java.util.UUID deleteRequestedBy) { this.deleteRequestedBy = deleteRequestedBy; }
+    public String getDeleteRequestReason() { return deleteRequestReason; }
+    public void setDeleteRequestReason(String deleteRequestReason) { this.deleteRequestReason = deleteRequestReason; }
+    public void clearDeleteRequest() {
+        this.deleteRequested = false;
+        this.deleteRequestedAt = null;
+        this.deleteRequestedBy = null;
+        this.deleteRequestReason = null;
+    }
 }

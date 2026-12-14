@@ -27,7 +27,11 @@ public record UserAccountResponse(
         String avatarUrl,
         Instant lastLoginAt,
         boolean isLocked,
-        int loginFailCount) {
+        int loginFailCount,
+        boolean deleteRequested,
+        Instant deleteRequestedAt,
+        UUID deleteRequestedBy,
+        String deleteRequestReason) {
     public static UserAccountResponse from(UserAccount entity) {
         if (entity == null) return null;
         return new UserAccountResponse(
@@ -54,6 +58,10 @@ public record UserAccountResponse(
                 entity.getAvatarUrl(),
                 entity.getLastLoginAt(),
                 entity.isLocked(),
-                entity.getLoginFailCount());
+                entity.getLoginFailCount(),
+                entity.isDeleteRequested(),
+                entity.getDeleteRequestedAt(),
+                entity.getDeleteRequestedBy(),
+                entity.getDeleteRequestReason());
     }
 }

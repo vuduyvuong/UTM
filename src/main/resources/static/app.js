@@ -11,12 +11,45 @@ const operator = () => state.me?.role === 'OPERATOR';
 const businessOperator = () => operator() && state.me?.accountType === 'BUSINESS';
 const canViewCrew = () => businessOperator();
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+function avatarInitials(name) {
+  const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '?';
+  return parts.length === 1 ? parts[0].slice(0, 2).toUpperCase() : (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+function safeAvatarUrl(url) {
+  const raw = String(url || '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('/') || /^https?:\/\//i.test(raw)) return raw;
+  return '';
+}
+function avatarHtml(url, name, sizeClass = 'avatar-sm') {
+  const safeUrl = safeAvatarUrl(url);
+  const initials = escape(avatarInitials(name));
+  if (!safeUrl) return `<span class="avatar-circle ${sizeClass}">${initials}</span>`;
+  return `<span class="avatar-circle ${sizeClass}"><img src="${escape(safeUrl)}" alt="${escape(name || 'Avatar')}" referrerpolicy="no-referrer" onerror="this.parentElement.textContent='${initials}'"></span>`;
+}
+function renderAvatar(el, url, name) {
+  if (!el) return;
+  const safeUrl = safeAvatarUrl(url);
+  const initials = avatarInitials(name);
+  el.textContent = '';
+  if (!safeUrl) {
+    el.textContent = initials;
+    return;
+  }
+  const img = document.createElement('img');
+  img.referrerPolicy = 'no-referrer';
+  img.src = safeUrl;
+  img.alt = name || 'Avatar';
+  img.onerror = () => { el.textContent = initials; };
+  el.append(img);
+}
 const notice = (message, isError = false) => {
   const el = $('#notice');
   el.textContent = message;
   el.classList.toggle('notice-error', Boolean(message && isError));
 };
-const titles = {drones: 'Phương tiện', crew: 'Nhân sự Crew', flights: 'Kế hoạch bay', geozones: 'Vùng cấm bay', safety: 'Ngưỡng an toàn', monitoring: 'Giám sát chuyến bay', users: 'Người dùng', roles: 'Vai trò', logs: 'Nhật ký hệ thống', integrations: 'Tích hợp'};
+const titles = {drones: 'Phương tiện', crew: 'Nhân sự Crew', flights: 'Kế hoạch bay', geozones: 'Vùng cấm bay', safety: 'Ngưỡng an toàn', monitoring: 'Giám sát chuyến bay', users: 'Người dùng', roles: 'Vai trò', logs: 'Nhật ký hệ thống', integrations: 'Tích hợp', profile: 'Hồ sơ cá nhân'};
 const descriptions = {
   drones: 'Khai báo hồ sơ UAV trước khi lập kế hoạch bay.',
   crew: 'Quản lý danh sách người điều khiển drone và chứng chỉ cơ bản của Doanh nghiệp.',
@@ -24,10 +57,11 @@ const descriptions = {
   geozones: 'Tra cứu và quản lý vùng cấm bay (NFZ/Restricted) và hạn chế động (UVR/TFR).',
   safety: 'Cấu hình tham số tách biệt tối thiểu (ngang/dọc/thời gian đệm) và ngưỡng tự động duyệt.',
   monitoring: 'Theo dõi vị trí UAV trực tiếp, dự đoán 12s tới và hành lang bay nhận từ Khối 4 (Nhật Anh).',
-  users: 'Tra cứu thông tin và quản lý tài khoản trong hệ thống.',
+  users: 'Tra cứu thông tin, khóa/mở khóa và xử lý yêu cầu xóa tài khoản.',
   roles: 'Quản lý danh mục vai trò của người dùng.',
   logs: 'Tra cứu lịch sử thao tác, chuyến bay và các thay đổi trong hệ thống.',
-  integrations: 'Theo dõi kế hoạch đã gửi đến mô phỏng và giám sát.'
+  integrations: 'Theo dõi kế hoạch đã gửi đến mô phỏng và giám sát.',
+  profile: 'Cập nhật thông tin cá nhân, mật khẩu và yêu cầu xóa tài khoản.'
 };
 const labels = {PENDING: 'Chờ duyệt', APPROVED: 'Đã duyệt', REJECTED: 'Từ chối', ACTIVE: 'Đang bay', COMPLETED: 'Hoàn thành', CANCELLED: 'Đã hủy'};
 const droneTypes = {MULTIROTOR: 'Multirotor · Đa cánh quạt', FIXED_WING: 'Fixed-wing · Cánh bằng', HYBRID: 'Hybrid VTOL · Lai VTOL'};
@@ -164,6 +198,7 @@ async function enter(me) {
   $('#appShell').hidden = false;
   $('#identity').textContent = me.displayName || me.fullName;
   $('#roleName').textContent = me.role;
+  renderAvatar($('#sidebarAvatar'), me.avatarUrl, me.displayName || me.fullName);
   document.querySelectorAll('[data-staff]').forEach(element => element.hidden = !staff());
   document.querySelectorAll('[data-admin]').forEach(element => element.hidden = !admin());
   document.querySelectorAll('[data-manager]').forEach(element => element.hidden = !manager());
@@ -180,11 +215,11 @@ async function enter(me) {
   $('#nav [data-tab="drones"]').textContent = staff() ? '◎ Quản lý phương tiện' : '◎ Phương tiện của tôi';
   $('#nav [data-tab="logs"]').textContent = staff() ? '≡ Nhật ký & Báo cáo' : '≡ Lịch sử của tôi';
   if (manager()) {
-    const managerNavOrder = ['drones', 'users', 'geozones', 'safety', 'flights', 'monitoring', 'logs', 'integrations'];
+    const managerNavOrder = ['drones', 'users', 'geozones', 'safety', 'flights', 'monitoring', 'logs', 'integrations', 'profile'];
     const nav = $('#nav');
     managerNavOrder.forEach(name => nav.append(nav.querySelector(`[data-tab="${name}"]`)));
   } else if (admin()) {
-    const adminNavOrder = ['drones', 'users', 'roles', 'geozones', 'safety', 'flights', 'monitoring', 'logs', 'integrations'];
+    const adminNavOrder = ['drones', 'users', 'roles', 'geozones', 'safety', 'flights', 'monitoring', 'logs', 'integrations', 'profile'];
     const nav = $('#nav');
     adminNavOrder.forEach(name => nav.append(nav.querySelector(`[data-tab="${name}"]`)));
   }
@@ -266,7 +301,7 @@ async function tab(name) {
   state.tab = name;
   state.page = 0;
   state.rows = [];
-  $('#sharedListCard').hidden = name === 'monitoring';
+  $('#sharedListCard').hidden = ['monitoring', 'profile'].includes(name);
   $('#exportFlightsCsv').hidden = name !== 'flights';
   if ($('#exportLogsCsv')) $('#exportLogsCsv').hidden = !(name === 'logs' && staff());
   $('#list').innerHTML = '<p class="empty">Đang tải dữ liệu…</p>';
@@ -302,6 +337,10 @@ async function tab(name) {
     logs: 'Tìm mã hành động, chi tiết hoặc username'
   }[name] || '';
   stopMonitoringFeedPolling();
+  if (name === 'profile') {
+    fillProfile();
+    return;
+  }
   if (name === 'monitoring') {
     const scopeEl = $('#monitoringScopeNote');
     if (scopeEl) {
@@ -589,8 +628,18 @@ function renderRow(row) {
   }
   if (state.tab === 'users') {
     const crewBtn = row.accountType === 'BUSINESS' ? actionButton('view-crew', id, '👥 Xem Crew') : '';
-    const adminActions = admin() && active ? actionButton('edit', id, 'Sửa') + (id !== state.me.id ? actionButton(row.isLocked ? 'unlock' : 'lock', id, row.isLocked ? 'Mở khóa' : 'Khóa') + actionButton('delete', id, 'Xóa mềm') : '') : '';
-    return `<td>${escape(row.username)}${detail}</td><td>${escape(row.companyName || row.fullName)}<small>${row.accountType === 'BUSINESS' ? 'Doanh nghiệp · ' + escape(row.taxCode) : 'Cá nhân'}</small><small>${escape(row.email)}</small></td><td>${escape(row.role.code)}<small>${row.isLocked ? 'Đang khóa' : 'Không khóa'}</small></td><td>${crewBtn}${adminActions}</td>`;
+    const isOperatorRow = row.role?.code === 'OPERATOR';
+    const adminActions = admin() && active && id !== state.me.id
+      ? actionButton(row.isLocked ? 'unlock' : 'lock', id, row.isLocked ? 'Mở khóa' : 'Khóa')
+        + (isOperatorRow
+            ? (row.deleteRequested ? actionButton('delete', id, '✓ Duyệt xóa') + actionButton('reject-delete', id, '✕ Từ chối xóa') : '')
+            : actionButton('delete', id, 'Xóa mềm'))
+      : '';
+    const deleteReqStr = row.deleteRequested
+      ? `<div style="margin-top:4px;"><span class="badge PENDING">Yêu cầu xóa</span>${row.deleteRequestReason ? `<small>Lý do: ${escape(row.deleteRequestReason)}</small>` : ''}</div>`
+      : '';
+    const actions = (crewBtn + adminActions) || '<small>Chỉ xem (R)</small>';
+    return `<td><div class="user-cell">${avatarHtml(row.avatarUrl, row.companyName || row.fullName, 'avatar-sm')}<div><b>${escape(row.username)}</b>${detail}</div></div></td><td>${escape(row.companyName || row.fullName)}<small>${row.accountType === 'BUSINESS' ? 'Doanh nghiệp · ' + escape(row.taxCode) : 'Cá nhân'}</small><small>${escape(row.email)}</small>${deleteReqStr}</td><td>${escape(row.role.code)}<small>${row.isLocked ? 'Đang khóa' : 'Không khóa'}</small></td><td>${actions}</td>`;
   }
   if (state.tab === 'roles') {
     const actions = active ? actionButton('edit', id, 'Sửa') + (!row.isSystem ? actionButton('delete', id, 'Xóa mềm') : '') : actionButton('restore', id, 'Khôi phục');
@@ -604,6 +653,10 @@ function renderRow(row) {
 
 async function load() {
   if (!state.me) return;
+  if (state.tab === 'monitoring' || state.tab === 'profile') {
+    if (state.tab === 'profile') fillProfile();
+    return;
+  }
   const generation = state.generation, loadId = ++state.loadId;
   const requestedTab = state.tab;
   const params = new URLSearchParams({page: state.page, size: $('#sizeFilter').value, sort: $('#sortFilter').value, isActive: $('#activeFilter').value});
@@ -1300,6 +1353,85 @@ function setCrewDialogFullscreen(expanded) {
 }
 if ($('#crewDialogFullscreen')) $('#crewDialogFullscreen').onclick = () => setCrewDialogFullscreen(!crewDialogIsFullscreen);
 if ($('#crewDialog')) $('#crewDialog').addEventListener('close', () => setCrewDialogFullscreen(false));
+
+function fillProfile() {
+  const form = $('#profileForm');
+  const me = state.me;
+  if (!form || !me) return;
+  form.elements.username.value = me.username || '';
+  form.elements.accountSummary.value = `${me.role} · ${me.accountType === 'BUSINESS' ? 'Doanh nghiệp' : 'Cá nhân'}`;
+  form.elements.fullName.value = me.fullName || '';
+  form.elements.email.value = me.email || '';
+  form.elements.phone.value = me.phone || '';
+  form.elements.address.value = me.address || '';
+  form.elements.avatarUrl.value = me.avatarUrl || '';
+  renderAvatar($('#profileAvatar'), me.avatarUrl, me.displayName || me.fullName);
+  if ($('#profileHeroName')) $('#profileHeroName').textContent = me.displayName || me.fullName || me.username;
+  if ($('#profileHeroMeta')) $('#profileHeroMeta').textContent = `@${me.username} · ${me.role} · ${me.accountType === 'BUSINESS' ? 'Doanh nghiệp' : 'Cá nhân'}`;
+  form.elements.currentPassword.value = '';
+  form.elements.newPassword.value = '';
+  const isBiz = me.accountType === 'BUSINESS';
+  if ($('#profileBusinessFields')) $('#profileBusinessFields').hidden = !isBiz;
+  if (isBiz) {
+    form.elements.companyName.value = me.companyName || '';
+    form.elements.taxCode.value = me.taxCode || '';
+    form.elements.representative.value = me.representative || '';
+    form.elements.licenseNumber.value = me.licenseNumber || '';
+  }
+  if ($('#profileRequestDelete') && $('#profileCancelDelete') && $('#profileDeleteStatus')) {
+    const requested = Boolean(me.deleteRequested);
+    $('#profileRequestDelete').hidden = requested;
+    $('#profileCancelDelete').hidden = !requested;
+    $('#profileDeleteStatus').textContent = requested
+      ? `Đã gửi yêu cầu xóa tài khoản${me.deleteRequestReason ? ` (Lý do: ${me.deleteRequestReason})` : ''}. Đang chờ Admin xử lý.`
+      : 'Nếu doanh nghiệp giải thể hoặc cá nhân ngừng sử dụng, bạn có thể gửi yêu cầu xóa tài khoản để Admin xử lý (yêu cầu không còn kế hoạch bay đang mở).';
+  }
+}
+
+if ($('#profileForm')) {
+  $('#profileForm').addEventListener('submit', event => {
+    event.preventDefault();
+    run(async () => {
+      const data = formData(event.currentTarget);
+      if (!data.newPassword) {
+        delete data.newPassword;
+        delete data.currentPassword;
+      } else if (!data.currentPassword) {
+        throw new Error('Vui lòng nhập mật khẩu hiện tại để đổi mật khẩu.');
+      }
+      state.me = await api('/auth/me', 'PUT', data);
+      $('#identity').textContent = state.me.displayName || state.me.fullName;
+      renderAvatar($('#sidebarAvatar'), state.me.avatarUrl, state.me.displayName || state.me.fullName);
+      fillProfile();
+      notice('Đã cập nhật hồ sơ cá nhân.');
+    }, event.submitter);
+  });
+  if ($('#profileForm').elements.avatarUrl) {
+    $('#profileForm').elements.avatarUrl.addEventListener('input', event => {
+      const me = state.me || {};
+      renderAvatar($('#profileAvatar'), event.target.value, me.displayName || me.fullName);
+    });
+  }
+}
+
+if ($('#profileRequestDelete')) {
+  $('#profileRequestDelete').onclick = () => run(async () => {
+    const reason = prompt('Nhập lý do yêu cầu xóa tài khoản (tùy chọn):', '');
+    if (reason === null) return;
+    state.me = await api('/auth/me/request-delete', 'POST', {reason});
+    fillProfile();
+    notice('Đã gửi yêu cầu xóa tài khoản tới Admin.');
+  }, $('#profileRequestDelete'));
+}
+
+if ($('#profileCancelDelete')) {
+  $('#profileCancelDelete').onclick = () => run(async () => {
+    if (!confirm('Xác nhận hủy yêu cầu xóa tài khoản?')) return;
+    state.me = await api('/auth/me/request-delete', 'DELETE');
+    fillProfile();
+    notice('Đã hủy yêu cầu xóa tài khoản.');
+  }, $('#profileCancelDelete'));
+}
 let trackerIsFullscreen = false;
 function setTrackerFullscreen(expanded) {
   trackerIsFullscreen = Boolean(expanded);

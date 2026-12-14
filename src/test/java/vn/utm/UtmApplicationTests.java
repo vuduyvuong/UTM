@@ -346,12 +346,9 @@ class UtmApplicationTests {
         MvcResult created = mvc.perform(post("/api/users").session(admin).contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(body))).andExpect(status().isCreated()).andReturn();
         String id = mapper.readTree(created.getResponse().getContentAsString()).get("id").asText();
-        String hash = users.findById(UUID.fromString(id)).orElseThrow().getPasswordHash();
         body.remove("password"); body.put("fullName", "Họ tên cập nhật");
         mvc.perform(put("/api/users/{id}", id).session(admin).contentType(MediaType.APPLICATION_JSON)
-                .content(mapper.writeValueAsString(body))).andExpect(status().isOk())
-                .andExpect(jsonPath("$.fullName").value("Họ tên cập nhật"));
-        assertEquals(hash, users.findById(UUID.fromString(id)).orElseThrow().getPasswordHash());
+                .content(mapper.writeValueAsString(body))).andExpect(status().isMethodNotAllowed());
         body.put("password", "Matkhau@123");
         mvc.perform(post("/api/users").session(admin).contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(body))).andExpect(status().isBadRequest());
@@ -469,6 +466,10 @@ class UtmApplicationTests {
                 .andExpect(jsonPath("$.content[0].passwordHash").doesNotExist());
         mvc.perform(delete("/api/logs/clear").session(admin)).andExpect(status().isNoContent());
         mvc.perform(get("/api/logs?isActive=false").session(admin)).andExpect(status().isOk()).andExpect(jsonPath("$.content").isNotEmpty());
+        mvc.perform(delete("/api/users/{id}", account.id).session(admin)).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/auth/me/request-delete").session(account.session)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Ngừng sử dụng\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(true));
         mvc.perform(delete("/api/users/{id}", account.id).session(admin)).andExpect(status().isNoContent());
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(Map.of("username", account.username, "password", "Matkhau@123")))).andExpect(status().isUnauthorized());
@@ -917,5 +918,50 @@ class UtmApplicationTests {
                 .andExpect(jsonPath("$.isActive").value(true))
                 .andExpect(jsonPath("$.deleteRequested").value(false))
                 .andExpect(jsonPath("$.restoreRequested").value(false));
+    }
+
+    @Test void profileSelfUpdateAndUserDeleteGovernance() throws Exception {
+        Account op = register();
+        MockHttpSession admin = staff("ADMIN");
+
+        // 1. User updates own profile and password
+        mvc.perform(put("/api/auth/me").session(op.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("fullName", "Tên Mới", "email", op.username + "@example.vn",
+                        "phone", "0988777666", "currentPassword", "SaiMatKhau", "newPassword", "MatkhauMoi@123"))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/auth/me").session(op.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("fullName", "Tên Mới", "email", op.username + "@example.vn",
+                        "phone", "0988777666", "currentPassword", "Matkhau@123", "newPassword", "MatkhauMoi@123"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fullName").value("Tên Mới"))
+                .andExpect(jsonPath("$.phone").value("0988777666"));
+
+        // 2. Operator with open flight cannot request account deletion
+        String flightId = submit(op, plan(createDrone(op)));
+        mvc.perform(post("/api/auth/me/request-delete").session(op.session)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Giải thể\"}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(put("/api/flights/{id}/cancel", flightId).session(op.session)).andExpect(status().isOk());
+
+        // 3. Operator requests delete -> Admin rejects -> Operator requests -> Admin deletes
+        mvc.perform(post("/api/auth/me/request-delete").session(op.session)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Giải thể\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(true));
+        mvc.perform(put("/api/users/{id}/reject-delete", op.id).session(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(false));
+        mvc.perform(post("/api/auth/me/request-delete").session(op.session)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Giải thể lần 2\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(true));
+        mvc.perform(delete("/api/users/{id}", op.id).session(admin)).andExpect(status().isNoContent());
+
+        // 4. Admin can soft-delete MANAGER directly without delete request
+        String mgrName = "mgr" + UUID.randomUUID().toString().substring(0, 8);
+        MvcResult mgrRes = mvc.perform(post("/api/users").session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("username", mgrName, "fullName", "Manager Test",
+                        "email", mgrName + "@example.vn", "phone", "0912345678", "password", "Matkhau@123",
+                        "roleId", roles.findByCode("MANAGER").orElseThrow().getId()))))
+                .andExpect(status().isCreated()).andReturn();
+        String mgrId = mapper.readTree(mgrRes.getResponse().getContentAsString()).get("id").asText();
+        mvc.perform(delete("/api/users/{id}", mgrId).session(admin)).andExpect(status().isNoContent());
     }
 }

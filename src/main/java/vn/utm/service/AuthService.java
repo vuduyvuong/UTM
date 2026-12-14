@@ -32,6 +32,10 @@ public class AuthService {
         return encoder.encode(password);
     }
 
+    public boolean matches(String raw, String hashed) {
+        return raw != null && hashed != null && encoder.matches(raw, hashed);
+    }
+
     @Transactional
     public UserAccount register(RegisterRequest request) {
         AccountType type = request.accountType() == null ? AccountType.INDIVIDUAL : request.accountType();

@@ -94,8 +94,15 @@
       <button class="nav-item" data-tab="roles" data-admin hidden>◇ Vai trò</button>
       <button class="nav-item" data-tab="logs">≡ Nhật ký</button>
       <button class="nav-item" data-tab="integrations" data-staff hidden>⇄ Tích hợp</button>
+      <button class="nav-item" data-tab="profile">👤 Hồ sơ cá nhân</button>
     </nav>
-    <div class="portal-account"><b id="identity"></b><small id="roleName"></small><button id="logout">Đăng xuất</button></div>
+    <div class="portal-account">
+      <div class="portal-account-row">
+        <span id="sidebarAvatar" class="avatar-circle avatar-md"></span>
+        <div class="portal-account-meta"><b id="identity"></b><small id="roleName"></small></div>
+      </div>
+      <button id="logout">Đăng xuất</button>
+    </div>
   </aside>
   <main class="portal">
     <div class="portal-heading">
@@ -225,7 +232,7 @@
       </div>
     </section>
     <section id="usersPanel" hidden>
-      <div class="portal-card" data-admin><h2>Thông tin người dùng</h2>
+      <div class="portal-card" data-admin><h2>Tạo người dùng mới</h2>
         <form id="userForm"><input name="id" type="hidden">
           <div class="portal-grid">
             <label>Tên đăng nhập<input name="username" pattern="[a-zA-Z0-9_.-]{3,50}" required></label>
@@ -233,10 +240,53 @@
             <label>Email<input name="email" type="email" maxlength="100" required></label>
             <label>Điện thoại<input name="phone" pattern="[0-9+ .-]{8,20}" required></label>
             <label>Vai trò<select name="roleId" id="roleSelect" required></select></label>
-            <label>Mật khẩu (bỏ trống để giữ nguyên)<input name="password" type="password" minlength="8" maxlength="72" autocomplete="new-password"></label>
+            <label>Mật khẩu<input name="password" type="password" minlength="8" maxlength="72" required autocomplete="new-password"></label>
           </div>
-          <div class="portal-actions"><button class="primary">Lưu người dùng</button><button type="button" data-reset="userForm">Nhập mới</button></div>
+          <div class="portal-actions"><button class="primary">Tạo người dùng</button><button type="button" data-reset="userForm">Nhập mới</button></div>
         </form>
+      </div>
+    </section>
+    <section id="profilePanel" hidden>
+      <div class="portal-card">
+        <h2>Thông tin hồ sơ cá nhân</h2>
+        <p class="muted">Chủ tài khoản tự cập nhật thông tin cá nhân và mật khẩu của mình.</p>
+        <div class="profile-hero">
+          <span id="profileAvatar" class="avatar-circle avatar-lg"></span>
+          <div class="profile-hero-meta">
+            <strong id="profileHeroName">—</strong>
+            <span id="profileHeroMeta">—</span>
+          </div>
+        </div>
+        <form id="profileForm">
+          <div class="portal-grid">
+            <label>Tên đăng nhập<input name="username" disabled></label>
+            <label>Vai trò / Loại tài khoản<input name="accountSummary" disabled></label>
+            <label>Họ và tên<input name="fullName" maxlength="100" required></label>
+            <label>Email<input name="email" type="email" maxlength="100" required></label>
+            <label>Điện thoại<input name="phone" pattern="[0-9+ .-]{8,20}" required></label>
+            <label>Địa chỉ<input name="address" maxlength="255"></label>
+            <label>URL ảnh đại diện<input name="avatarUrl" maxlength="255"></label>
+          </div>
+          <div class="portal-grid" id="profileBusinessFields" hidden>
+            <label>Tên doanh nghiệp<input name="companyName" maxlength="255"></label>
+            <label>Mã số thuế<input name="taxCode" disabled></label>
+            <label>Người đại diện<input name="representative" maxlength="100"></label>
+            <label>Số giấy phép kinh doanh<input name="licenseNumber" maxlength="100"></label>
+          </div>
+          <div class="portal-grid">
+            <label>Mật khẩu hiện tại (nếu đổi mật khẩu)<input name="currentPassword" type="password" autocomplete="current-password"></label>
+            <label>Mật khẩu mới (tối thiểu 8 ký tự)<input name="newPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password"></label>
+          </div>
+          <div class="portal-actions"><button class="primary">Cập nhật hồ sơ</button></div>
+        </form>
+      </div>
+      <div class="portal-card" id="profileDeleteCard" data-operator hidden>
+        <h2>Yêu cầu xóa tài khoản</h2>
+        <p class="muted" id="profileDeleteStatus">Nếu doanh nghiệp giải thể hoặc cá nhân ngừng sử dụng, bạn có thể gửi yêu cầu xóa tài khoản để Admin xử lý (yêu cầu không còn kế hoạch bay đang mở).</p>
+        <div class="portal-actions">
+          <button type="button" class="danger" id="profileRequestDelete">Gửi yêu cầu xóa tài khoản</button>
+          <button type="button" id="profileCancelDelete" hidden>Hủy yêu cầu xóa</button>
+        </div>
       </div>
     </section>
     <section id="rolesPanel" hidden>

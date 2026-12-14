@@ -77,13 +77,12 @@ public class UtmService {
 
     public UserAccount saveUser(UUID id, UserRequest request, UserAccount actor) {
         auth.requireAdmin(actor);
-        UserAccount user = id == null ? new UserAccount() : live(user(id, actor));
-        if (users.findByUsernameIgnoreCase(request.username()).filter(u -> !u.getId().equals(id)).isPresent()
-                || users.findByEmailIgnoreCase(request.email().trim()).filter(u -> !u.getId().equals(id)).isPresent())
+        if (id != null) auth.deny();
+        UserAccount user = new UserAccount();
+        if (users.findByUsernameIgnoreCase(request.username()).isPresent()
+                || users.findByEmailIgnoreCase(request.email().trim()).isPresent())
             throw new IllegalArgumentException("Tên đăng nhập hoặc email đã được sử dụng");
         Role role = live(role(request.roleId()));
-        if (actor.getId().equals(id) && !role.getCode().equals("ADMIN"))
-            throw new IllegalArgumentException("Không tự hạ quyền quản trị");
         user.setRole(role); user.setUsername(request.username()); user.setFullName(request.fullName().trim());
         user.setEmail(request.email().trim().toLowerCase(Locale.ROOT)); user.setPhone(request.phone().trim());
         user.setAvatarUrl(request.avatarUrl());
@@ -93,10 +92,90 @@ public class UtmService {
         return user;
     }
 
+    public UserAccount updateProfile(ProfileUpdateRequest request, UserAccount actor) {
+        UserAccount user = live(user(actor.getId(), actor));
+        String email = request.email().trim().toLowerCase(Locale.ROOT);
+        if (users.findByEmailIgnoreCase(email).filter(u -> !u.getId().equals(actor.getId())).isPresent())
+            throw new IllegalArgumentException("Email đã được sử dụng");
+        user.setFullName(request.fullName().trim());
+        user.setEmail(email);
+        user.setPhone(request.phone().trim());
+        user.setAvatarUrl(trimToNull(request.avatarUrl()));
+        user.setAddress(trimToNull(request.address()));
+        if (user.getAccountType() == AccountType.BUSINESS) {
+            if (request.companyName() != null && !request.companyName().isBlank()) {
+                user.setCompanyName(request.companyName().trim());
+            }
+            if (request.representative() != null && !request.representative().isBlank()) {
+                user.setRepresentative(request.representative().trim());
+            }
+            user.setLicenseNumber(trimToNull(request.licenseNumber()));
+        }
+        if (request.newPassword() != null && !request.newPassword().isBlank()) {
+            if (!auth.matches(request.currentPassword(), user.getPasswordHash())) {
+                throw new IllegalArgumentException("Mật khẩu hiện tại không đúng");
+            }
+            user.setPasswordHash(auth.hash(request.newPassword()));
+        }
+        user.recordActor(actor.getId());
+        users.save(user);
+        log(actor, "PROFILE_UPDATE", user.getUsername());
+        return user;
+    }
+
+    private boolean hasOpenOperatorFlight(UUID operatorId) {
+        return flights.exists((root, query, cb) -> cb.and(cb.equal(root.get("operator").get("id"), operatorId),
+                cb.isNull(root.get("deletedAt")), root.get("status").in(FlightStatus.PENDING, FlightStatus.APPROVED, FlightStatus.ACTIVE)));
+    }
+
+    public UserAccount requestAccountDelete(String reason, UserAccount actor) {
+        auth.requireOperator(actor);
+        UserAccount user = live(user(actor.getId(), actor));
+        if (hasOpenOperatorFlight(actor.getId())) {
+            throw new IllegalArgumentException("Không thể yêu cầu xóa tài khoản khi còn kế hoạch bay chưa kết thúc");
+        }
+        user.setDeleteRequested(true);
+        user.setDeleteRequestedAt(Instant.now());
+        user.setDeleteRequestedBy(actor.getId());
+        user.setDeleteRequestReason(trimToNull(reason));
+        user.recordActor(actor.getId());
+        log(actor, "USER_DELETE_REQUEST", user.getUsername());
+        return user;
+    }
+
+    public UserAccount cancelAccountDeleteRequest(UserAccount actor) {
+        auth.requireOperator(actor);
+        UserAccount user = live(user(actor.getId(), actor));
+        user.clearDeleteRequest();
+        user.recordActor(actor.getId());
+        log(actor, "USER_DELETE_REQUEST_CANCEL", user.getUsername());
+        return user;
+    }
+
+    public UserAccount rejectUserDeleteRequest(UUID id, UserAccount actor) {
+        auth.requireAdmin(actor);
+        UserAccount user = live(user(id, actor));
+        user.clearDeleteRequest();
+        user.recordActor(actor.getId());
+        log(actor, "USER_DELETE_REJECT", user.getUsername());
+        return user;
+    }
+
     public void deleteUser(UUID id, UserAccount actor) {
         auth.requireAdmin(actor);
         if (actor.getId().equals(id)) throw new IllegalArgumentException("Không tự xóa tài khoản");
-        live(user(id, actor)).softDelete(actor.getId()); log(actor, "USER_DELETE", id.toString());
+        UserAccount target = live(user(id, actor));
+        if ("OPERATOR".equals(target.getRole().getCode())) {
+            if (!target.isDeleteRequested()) {
+                throw new IllegalArgumentException("Chỉ xóa mềm tài khoản Operator khi đã có yêu cầu xóa từ người dùng");
+            }
+            if (hasOpenOperatorFlight(id)) {
+                throw new IllegalArgumentException("Operator còn kế hoạch bay chưa kết thúc");
+            }
+        }
+        target.clearDeleteRequest();
+        target.softDelete(actor.getId());
+        log(actor, "USER_DELETE", id.toString());
     }
 
     public UserAccount lock(UUID id, boolean locked, UserAccount actor) {

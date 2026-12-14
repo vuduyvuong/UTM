@@ -59,12 +59,11 @@ public class UserController {
         return UserAccountResponse.from(service.saveUser(null, request, auth.requireAccount(session)));
     }
 
-    @PutMapping("/users/{id}")
+    @PutMapping("/users/{id}/reject-delete")
     @Operation(tags = {
-            "Người dùng" }, summary = "Cập nhật người dùng", description = "Chỉ ADMIN. Bỏ trường password để giữ mật khẩu hiện tại.")
-    public UserAccountResponse updateUser(@PathVariable UUID id, @Valid @RequestBody UserRequest request,
-            @Parameter(hidden = true) HttpSession session) {
-        return UserAccountResponse.from(service.saveUser(id, request, auth.requireAccount(session)));
+            "Người dùng" }, summary = "Từ chối yêu cầu xóa tài khoản Operator", description = "Chỉ ADMIN.")
+    public UserAccountResponse rejectDelete(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
+        return UserAccountResponse.from(service.rejectUserDeleteRequest(id, auth.requireAccount(session)));
     }
 
     @PutMapping("/users/{id}/lock")
@@ -83,7 +82,7 @@ public class UserController {
 
     @DeleteMapping("/users/{id}")
     @Operation(tags = {
-            "Người dùng" }, summary = "Xóa mềm người dùng", description = "Chỉ ADMIN; không tự xóa tài khoản đang dùng.")
+            "Người dùng" }, summary = "Xóa mềm người dùng", description = "Chỉ ADMIN; với MANAGER có thể xóa trực tiếp, với OPERATOR chỉ xóa khi đã có yêu cầu xóa và không còn kế hoạch bay chưa kết thúc.")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteUser(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         service.deleteUser(id, auth.requireAccount(session));
