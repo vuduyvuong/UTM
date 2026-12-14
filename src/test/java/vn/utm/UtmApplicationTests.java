@@ -177,7 +177,12 @@ class UtmApplicationTests {
                 .content(mapper.writeValueAsString(Map.of("serialNumber", legacy.getSerialNumber(),
                         "model", legacy.getModel(), "droneType", "MULTIROTOR",
                         "maxFlightTime", legacy.getMaxFlightTime(), "maxSpeed", legacy.getMaxSpeed()))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.droneType").value("MULTIROTOR"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.droneType").value("MULTIROTOR"))
+                .andExpect(jsonPath("$.registrationStatus").value("PENDING"));
+        mvc.perform(put("/api/drones/{id}/review", droneId).session(staff("MANAGER"))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
+                .andExpect(status().isOk());
         submit(account, plan);
     }
 
@@ -255,13 +260,26 @@ class UtmApplicationTests {
         mvc.perform(put("/api/flights/{id}/status", id).session(staff("ADMIN")).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
         mvc.perform(get("/api/flights/active-or-approved").session(manager)).andExpect(status().isOk()).andExpect(jsonPath("$.content").isNotEmpty());
-        mvc.perform(delete("/api/drones/{id}", droneId).session(account.session)).andExpect(status().isBadRequest());
+        MockHttpSession admin = staff("ADMIN");
+        mvc.perform(delete("/api/drones/{id}", droneId).session(account.session)).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/drones/{id}", droneId).session(admin)).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/drones/{id}/request-delete", droneId).session(account.session)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Ngừng sử dụng\"}"))
+                .andExpect(status().isBadRequest());
         mvc.perform(put("/api/flights/{id}/cancel", id).session(account.session)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
-        mvc.perform(delete("/api/drones/{id}", droneId).session(account.session)).andExpect(status().isNoContent());
+        mvc.perform(post("/api/drones/{id}/request-delete", droneId).session(account.session)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Ngừng sử dụng\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(true));
+        mvc.perform(delete("/api/drones/{id}", droneId).session(admin)).andExpect(status().isNoContent());
         Drone deleted = drones.findById(UUID.fromString(droneId)).orElseThrow();
-        assertNotNull(deleted.getDeletedAt()); assertEquals(UUID.fromString(account.id), deleted.getDeletedBy());
+        assertNotNull(deleted.getDeletedAt()); assertEquals(admin.getAttribute(AuthService.SESSION_ACCOUNT_ID), deleted.getDeletedBy());
         mvc.perform(get("/api/drones?isActive=false").session(account.session)).andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(droneId));
-        mvc.perform(put("/api/drones/{id}/restore", droneId).session(account.session)).andExpect(status().isOk()).andExpect(jsonPath("$.deletedAt").isEmpty());
+        mvc.perform(put("/api/drones/{id}/restore", droneId).session(account.session)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/drones/{id}/restore", droneId).session(admin)).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/drones/{id}/request-restore", droneId).session(account.session)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Cần dùng lại\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.restoreRequested").value(true));
+        mvc.perform(put("/api/drones/{id}/restore", droneId).session(admin)).andExpect(status().isOk()).andExpect(jsonPath("$.deletedAt").isEmpty());
         mvc.perform(get("/api/logs/action?type=FLIGHT_SUBMIT").session(manager)).andExpect(status().isOk()).andExpect(jsonPath("$.content").isNotEmpty());
         mvc.perform(post("/api/auth/logout").session(account.session)).andExpect(status().isNoContent());
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
@@ -342,7 +360,11 @@ class UtmApplicationTests {
         mvc.perform(put("/api/drones/{id}", droneId).session(admin).contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(Map.of("serialNumber", "UPDATED-" + UUID.randomUUID(),
                         "model", "New model", "maxFlightTime", 50, "maxSpeed", 25))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.owner.id").value(operator.id));
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/api/drones/{id}", droneId).session(staff("MANAGER")).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("serialNumber", "UPDATED-" + UUID.randomUUID(),
+                        "model", "New model", "maxFlightTime", 50, "maxSpeed", 25))))
+                .andExpect(status().isForbidden());
     }
 
     @Test void staffCannotUseOperatorSubmissionApisEvenForTheirOwnDrone() throws Exception {
@@ -410,18 +432,21 @@ class UtmApplicationTests {
     }
 
     @Test void excelSoftDeleteRecordsActorAndKeepsDroneUniqueness() throws Exception {
+        MockHttpSession admin = staff("ADMIN");
         var operator = register(); String droneId = createDrone(operator);
         String serial = drones.findById(UUID.fromString(droneId)).orElseThrow().getSerialNumber();
-        mvc.perform(delete("/api/drones/{id}", droneId).session(operator.session)).andExpect(status().isNoContent());
+        mvc.perform(post("/api/drones/{id}/request-delete", droneId).session(operator.session)).andExpect(status().isOk());
+        mvc.perform(delete("/api/drones/{id}", droneId).session(admin)).andExpect(status().isNoContent());
         var deleted = drones.findById(UUID.fromString(droneId)).orElseThrow();
-        assertEquals(UUID.fromString(operator.id), deleted.getDeletedBy());
+        assertEquals(admin.getAttribute(AuthService.SESSION_ACCOUNT_ID), deleted.getDeletedBy());
         assertNotNull(deleted.getDeletedAt());
         mvc.perform(get("/api/drones?isActive=false").session(operator.session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].id").value(droneId));
         mvc.perform(post("/api/drones").session(operator.session).contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(Map.of("serialNumber", serial, "model", "Duplicate", "maxFlightTime", 20, "maxSpeed", 10))))
                 .andExpect(status().isBadRequest());
-        mvc.perform(put("/api/drones/{id}/restore", droneId).session(operator.session)).andExpect(status().isOk())
+        mvc.perform(post("/api/drones/{id}/request-restore", droneId).session(operator.session)).andExpect(status().isOk());
+        mvc.perform(put("/api/drones/{id}/restore", droneId).session(admin)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.isActive").value(true)).andExpect(jsonPath("$.deletedAt").isEmpty());
     }
 
@@ -802,5 +827,95 @@ class UtmApplicationTests {
                 .andExpect(jsonPath("$.registrationStatus").value("REVOKED"));
         mvc.perform(post("/api/flights").session(business.session).contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(plan(droneId)))).andExpect(status().isBadRequest());
+    }
+
+    @Test void droneAndCrewGovernanceWorkflowAndDeleteRequests() throws Exception {
+        Map<String, Object> regReq = businessRegistration();
+        MvcResult regRes = mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(regReq))).andExpect(status().isCreated()).andReturn();
+        Account business = new Account(mapper.readTree(regRes.getResponse().getContentAsString()).get("id").asText(),
+                regReq.get("username").toString(), (MockHttpSession) regRes.getRequest().getSession(false));
+        MockHttpSession admin = staff("ADMIN");
+        MockHttpSession manager = staff("MANAGER");
+
+        // Create UAV & Crew
+        String serial = "GOV-" + UUID.randomUUID();
+        MvcResult droneRes = mvc.perform(post("/api/drones").session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("serialNumber", serial, "model", "M300",
+                        "droneType", "MULTIROTOR", "maxFlightTime", 40, "maxSpeed", 18))))
+                .andExpect(status().isCreated()).andReturn();
+        String droneId = mapper.readTree(droneRes.getResponse().getContentAsString()).get("id").asText();
+
+        MvcResult crewRes = mvc.perform(post("/api/crew").session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("fullName", "Trần Phi Công", "certificateCode", "CERT-1", "certificateType", "RPIC"))))
+                .andExpect(status().isCreated()).andReturn();
+        String crewId = mapper.readTree(crewRes.getResponse().getContentAsString()).get("id").asText();
+
+        // Manager REJECTED/REVOKED requires reason
+        mvc.perform(put("/api/drones/{id}/review", droneId).session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"REJECTED\",\"reviewNote\":\"   \"}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/crew/{id}/verify", crewId).session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"REJECTED\"}")).andExpect(status().isBadRequest());
+
+        mvc.perform(put("/api/drones/{id}/review", droneId).session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"REJECTED\",\"reviewNote\":\"Sai số sê-ri\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.registrationStatus").value("REJECTED"))
+                .andExpect(jsonPath("$.reviewNote").value("Sai số sê-ri"));
+        mvc.perform(put("/api/crew/{id}/verify", crewId).session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"REJECTED\",\"verificationNote\":\"Chứng chỉ mờ\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.verificationStatus").value("REJECTED"))
+                .andExpect(jsonPath("$.verificationNote").value("Chứng chỉ mờ"));
+
+        // Operator edits UAV & Crew -> resets status to PENDING
+        mvc.perform(put("/api/drones/{id}", droneId).session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("serialNumber", serial + "-FIX", "model", "M300",
+                        "droneType", "MULTIROTOR", "maxFlightTime", 40, "maxSpeed", 18))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.registrationStatus").value("PENDING"))
+                .andExpect(jsonPath("$.reviewNote").isEmpty());
+        mvc.perform(put("/api/crew/{id}", crewId).session(business.session).contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(Map.of("fullName", "Trần Phi Công", "certificateCode", "CERT-2", "certificateType", "RPIC"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.verificationStatus").value("PENDING"))
+                .andExpect(jsonPath("$.verificationNote").isEmpty());
+
+        // Crew delete & restore request workflow
+        mvc.perform(delete("/api/crew/{id}", crewId).session(business.session)).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/crew/{id}", crewId).session(admin)).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/crew/{id}/request-delete", crewId).session(business.session)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Nghỉ việc\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deleteRequested").value(true))
+                .andExpect(jsonPath("$.deleteRequestReason").value("Nghỉ việc"));
+        mvc.perform(delete("/api/crew/{id}/request-delete", crewId).session(business.session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(false));
+        mvc.perform(post("/api/crew/{id}/request-delete", crewId).session(business.session)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Chuyển công tác\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(true));
+        mvc.perform(put("/api/crew/{id}/reject-delete", crewId).session(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(false));
+        mvc.perform(post("/api/crew/{id}/request-delete", crewId).session(business.session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(true));
+        mvc.perform(delete("/api/crew/{id}", crewId).session(admin)).andExpect(status().isNoContent());
+
+        mvc.perform(put("/api/crew/{id}/restore", crewId).session(business.session)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/crew/{id}/restore", crewId).session(admin)).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/crew/{id}/request-restore", crewId).session(business.session)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Quay lại làm việc\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.restoreRequested").value(true))
+                .andExpect(jsonPath("$.restoreRequestReason").value("Quay lại làm việc"));
+        mvc.perform(delete("/api/crew/{id}/request-restore", crewId).session(business.session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.restoreRequested").value(false));
+        mvc.perform(post("/api/crew/{id}/request-restore", crewId).session(business.session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.restoreRequested").value(true));
+        mvc.perform(put("/api/crew/{id}/reject-restore", crewId).session(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.restoreRequested").value(false));
+        mvc.perform(post("/api/crew/{id}/request-restore", crewId).session(business.session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.restoreRequested").value(true));
+        mvc.perform(put("/api/crew/{id}/restore", crewId).session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.isActive").value(true))
+                .andExpect(jsonPath("$.deleteRequested").value(false))
+                .andExpect(jsonPath("$.restoreRequested").value(false));
     }
 }

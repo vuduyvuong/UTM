@@ -89,19 +89,105 @@ public class CrewService {
         if (!member.isActive() || member.getDeletedAt() != null)
             throw new NoSuchElementException("Nhân sự đã ngừng hoạt động");
         apply(member, request);
+        if (member.getVerificationStatus() != VerificationStatus.PENDING) {
+            member.setVerificationStatus(VerificationStatus.PENDING);
+            member.setVerifiedAt(null);
+            member.setVerifiedBy(null);
+            member.setVerificationNote(null);
+        }
         member.recordActor(actor.getId());
         log(actor, "CREW_UPDATE", member.getId().toString());
         return member;
     }
 
-    public CrewMember changeActive(UUID id, boolean restore, UserAccount actor) {
+    public CrewMember requestDelete(UUID id, String reason, UserAccount actor) {
         requireBusinessOperator(actor);
         CrewMember member = get(id, actor);
+        if (!member.isActive() || member.getDeletedAt() != null)
+            throw new NoSuchElementException("Nhân sự đã ngừng hoạt động");
+        member.setDeleteRequested(true);
+        member.setDeleteRequestedAt(Instant.now());
+        member.setDeleteRequestedBy(actor.getId());
+        member.setDeleteRequestReason(trimToNull(reason));
+        member.recordActor(actor.getId());
+        log(actor, "CREW_DELETE_REQUEST", member.getFullName());
+        return member;
+    }
+
+    public CrewMember cancelDeleteRequest(UUID id, UserAccount actor) {
+        requireBusinessOperator(actor);
+        CrewMember member = get(id, actor);
+        if (!member.isActive() || member.getDeletedAt() != null)
+            throw new NoSuchElementException("Nhân sự đã ngừng hoạt động");
+        member.clearDeleteRequest();
+        member.recordActor(actor.getId());
+        log(actor, "CREW_DELETE_REQUEST_CANCEL", member.getFullName());
+        return member;
+    }
+
+    public CrewMember rejectDeleteRequest(UUID id, UserAccount actor) {
+        auth.requireAdmin(actor);
+        CrewMember member = get(id, actor);
+        if (!member.isActive() || member.getDeletedAt() != null)
+            throw new NoSuchElementException("Nhân sự đã ngừng hoạt động");
+        member.clearDeleteRequest();
+        member.recordActor(actor.getId());
+        log(actor, "CREW_DELETE_REJECT", member.getFullName());
+        return member;
+    }
+
+    public CrewMember requestRestore(UUID id, String reason, UserAccount actor) {
+        requireBusinessOperator(actor);
+        CrewMember member = get(id, actor);
+        if (member.isActive() && member.getDeletedAt() == null)
+            throw new IllegalArgumentException("Nhân sự đang hoạt động, không cần yêu cầu khôi phục");
+        member.setRestoreRequested(true);
+        member.setRestoreRequestedAt(Instant.now());
+        member.setRestoreRequestedBy(actor.getId());
+        member.setRestoreRequestReason(trimToNull(reason));
+        member.recordActor(actor.getId());
+        log(actor, "CREW_RESTORE_REQUEST", member.getFullName());
+        return member;
+    }
+
+    public CrewMember cancelRestoreRequest(UUID id, UserAccount actor) {
+        requireBusinessOperator(actor);
+        CrewMember member = get(id, actor);
+        member.clearRestoreRequest();
+        member.recordActor(actor.getId());
+        log(actor, "CREW_RESTORE_REQUEST_CANCEL", member.getFullName());
+        return member;
+    }
+
+    public CrewMember rejectRestoreRequest(UUID id, UserAccount actor) {
+        auth.requireAdmin(actor);
+        CrewMember member = get(id, actor);
+        if (member.isActive() && member.getDeletedAt() == null)
+            throw new IllegalArgumentException("Nhân sự đang hoạt động");
+        member.clearRestoreRequest();
+        member.recordActor(actor.getId());
+        log(actor, "CREW_RESTORE_REJECT", member.getFullName());
+        return member;
+    }
+
+    public CrewMember changeActive(UUID id, boolean restore, UserAccount actor) {
+        auth.requireAdmin(actor);
+        CrewMember member = get(id, actor);
         if (restore) {
+            if (member.isActive() && member.getDeletedAt() == null)
+                throw new IllegalArgumentException("Nhân sự đang hoạt động");
+            if (!member.isRestoreRequested())
+                throw new IllegalArgumentException("Chỉ khôi phục nhân sự Crew khi đã có yêu cầu khôi phục từ người vận hành");
+            member.clearDeleteRequest();
+            member.clearRestoreRequest();
             member.restore(actor.getId());
         } else {
             if (!member.isActive() || member.getDeletedAt() != null)
                 throw new NoSuchElementException("Nhân sự không còn hoạt động");
+            if (!member.isDeleteRequested())
+                throw new IllegalArgumentException("Chỉ xóa mềm nhân sự Crew khi đã có yêu cầu xóa từ người vận hành");
+            member.clearDeleteRequest();
+            member.clearRestoreRequest();
             member.softDelete(actor.getId());
         }
         log(actor, restore ? "CREW_RESTORE" : "CREW_DELETE", member.getId().toString());
@@ -113,6 +199,10 @@ public class CrewService {
         if (status == null || status == VerificationStatus.PENDING) {
             throw new IllegalArgumentException("Trạng thái xác thực chứng chỉ chỉ hỗ trợ VERIFIED, REJECTED hoặc REVOKED");
         }
+        String trimmedNote = trimToNull(verificationNote);
+        if ((status == VerificationStatus.REJECTED || status == VerificationStatus.REVOKED) && trimmedNote == null) {
+            throw new IllegalArgumentException("Vui lòng nhập lý do khi từ chối hoặc thu hồi chứng chỉ Crew");
+        }
         CrewMember member = get(id, actor);
         if (!member.isActive() || member.getDeletedAt() != null) {
             throw new NoSuchElementException("Nhân sự đã ngừng hoạt động");
@@ -120,7 +210,7 @@ public class CrewService {
         member.setVerificationStatus(status);
         member.setVerifiedAt(Instant.now());
         member.setVerifiedBy(actor.getId());
-        member.setVerificationNote(trimToNull(verificationNote));
+        member.setVerificationNote(trimmedNote);
         member.recordActor(actor.getId());
         log(actor, "CREW_VERIFY", member.getFullName() + ":" + status);
         return member;

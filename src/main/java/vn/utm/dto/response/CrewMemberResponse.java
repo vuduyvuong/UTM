@@ -26,7 +26,15 @@ public record CrewMemberResponse(
         vn.utm.common.enums.VerificationStatus verificationStatus,
         Instant verifiedAt,
         UUID verifiedBy,
-        String verificationNote) {
+        String verificationNote,
+        boolean deleteRequested,
+        Instant deleteRequestedAt,
+        UUID deleteRequestedBy,
+        String deleteRequestReason,
+        boolean restoreRequested,
+        Instant restoreRequestedAt,
+        UUID restoreRequestedBy,
+        String restoreRequestReason) {
     public static CrewMemberResponse from(CrewMember c) {
         if (c == null) return null;
         return new CrewMemberResponse(
@@ -36,6 +44,8 @@ public record CrewMemberResponse(
                 c.getOperator() != null ? c.getOperator().displayName() : null,
                 c.getFullName(), c.getPhone(), c.getEmail(), c.getIdentityNumber(),
                 c.getCertificateCode(), c.getCertificateType(), c.getCertificateExpiry(),
-                c.getVerificationStatus(), c.getVerifiedAt(), c.getVerifiedBy(), c.getVerificationNote());
+                c.getVerificationStatus(), c.getVerifiedAt(), c.getVerifiedBy(), c.getVerificationNote(),
+                c.isDeleteRequested(), c.getDeleteRequestedAt(), c.getDeleteRequestedBy(), c.getDeleteRequestReason(),
+                c.isRestoreRequested(), c.getRestoreRequestedAt(), c.getRestoreRequestedBy(), c.getRestoreRequestReason());
     }
 }

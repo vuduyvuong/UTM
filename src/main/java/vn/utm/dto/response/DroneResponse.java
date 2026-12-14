@@ -22,7 +22,15 @@ public record DroneResponse(
         RegistrationStatus registrationStatus,
         Instant reviewedAt,
         UUID reviewedBy,
-        String reviewNote) {
+        String reviewNote,
+        boolean deleteRequested,
+        Instant deleteRequestedAt,
+        UUID deleteRequestedBy,
+        String deleteRequestReason,
+        boolean restoreRequested,
+        Instant restoreRequestedAt,
+        UUID restoreRequestedBy,
+        String restoreRequestReason) {
     public static DroneResponse from(Drone entity) {
         if (entity == null) return null;
         return new DroneResponse(
@@ -44,6 +52,14 @@ public record DroneResponse(
                 entity.getRegistrationStatus(),
                 entity.getReviewedAt(),
                 entity.getReviewedBy(),
-                entity.getReviewNote());
+                entity.getReviewNote(),
+                entity.isDeleteRequested(),
+                entity.getDeleteRequestedAt(),
+                entity.getDeleteRequestedBy(),
+                entity.getDeleteRequestReason(),
+                entity.isRestoreRequested(),
+                entity.getRestoreRequestedAt(),
+                entity.getRestoreRequestedBy(),
+                entity.getRestoreRequestReason());
     }
 }

@@ -300,8 +300,15 @@
 </dialog>
 <dialog id="deliveryDialog" class="portal-dialog wide-dialog" aria-labelledby="deliveryTitle"><h2 id="deliveryTitle">Trạng thái chuyển kế hoạch</h2><div id="deliveryContent"></div><div class="portal-actions"><button type="button" id="deliveryClose">Đóng</button></div></dialog>
 <dialog id="crewDialog" class="portal-dialog wide-dialog crew-directory-dialog" aria-labelledby="crewDialogTitle">
-  <header class="crew-directory-head">
+  <header class="crew-directory-head" style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;">
     <div><span class="eyebrow">HỒ SƠ NHÂN SỰ</span><h2 id="crewDialogTitle">Nhân sự điều khiển (Crew)</h2><p class="muted" id="crewDialogSubtitle"></p></div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <select id="crewDialogActiveFilter" aria-label="Lọc trạng thái nhân sự Crew">
+        <option value="true">Đang hoạt động</option>
+        <option value="false">Đã xóa mềm</option>
+      </select>
+      <button type="button" id="crewDialogFullscreen">⛶ Toàn màn hình</button>
+    </div>
   </header>
   <div id="crewDialogSummary" class="crew-directory-summary" aria-live="polite"></div>
   <div id="crewDialogContent" class="crew-directory-content"></div>

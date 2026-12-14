@@ -409,13 +409,15 @@ function renderCrewDirectory(items, subtitle, includeOperator = false, onVerify 
   const certifiedCount = items.filter(member => member.certificateCode || member.certificateType).length;
   const attentionCount = certificateStates.filter(status => ['missing', 'expired', 'soon'].includes(status.tone)).length;
   const showVerifyCol = manager() && typeof onVerify === 'function';
+  const showAdminCol = admin() && typeof onVerify === 'function';
+  const showActionCol = showVerifyCol || showAdminCol;
   $('#crewDialogSubtitle').textContent = subtitle;
   $('#crewDialogSummary').innerHTML = `
     <div class="crew-stat"><span>Tổng nhân sự</span><b>${items.length}</b></div>
     <div class="crew-stat"><span>Đã khai báo chứng chỉ</span><b>${certifiedCount}</b></div>
     <div class="crew-stat"><span>Cần rà soát</span><b>${attentionCount}</b></div>`;
   $('#crewDialogContent').innerHTML = items.length
-    ? `<div class="crew-directory-table-wrap"><table class="crew-directory-table" aria-label="Danh sách nhân sự Crew"><thead><tr><th>Phi công</th><th>Liên hệ</th><th>Chứng chỉ</th><th>Tình trạng &amp; Xác thực</th>${showVerifyCol ? '<th>Thẩm định</th>' : ''}</tr></thead><tbody>${items.map((member, index) => {
+    ? `<div class="crew-directory-table-wrap"><table class="crew-directory-table" aria-label="Danh sách nhân sự Crew"><thead><tr><th>Phi công</th><th>Liên hệ</th><th>Chứng chỉ</th><th>Tình trạng &amp; Xác thực</th>${showActionCol ? `<th>${showVerifyCol ? 'Thẩm định' : 'Xử lý yêu cầu'}</th>` : ''}</tr></thead><tbody>${items.map((member, index) => {
         const status = certificateStates[index];
         const vs = member.verificationStatus || 'PENDING';
         const vm = vMeta[vs] || vMeta.PENDING;
@@ -423,15 +425,31 @@ function renderCrewDirectory(items, subtitle, includeOperator = false, onVerify 
           ? new Date(`${member.certificateExpiry}T00:00:00`).toLocaleDateString('vi-VN')
           : 'Chưa khai báo ngày hết hạn';
         const operator = includeOperator && member.operatorName ? `<small>Đơn vị · ${escape(member.operatorName)}</small>` : '';
-        const verifyCell = showVerifyCol
-          ? `<td><div class="crew-verify-actions">${vs !== 'VERIFIED' ? `<button type="button" class="primary" data-crew-verify="VERIFIED" data-crew-id="${escape(member.id)}">✓ Xác thực</button>` : ''}${vs === 'PENDING' ? `<button type="button" data-crew-verify="REJECTED" data-crew-id="${escape(member.id)}">✕ Từ chối</button>` : ''}${vs === 'VERIFIED' ? `<button type="button" class="danger" data-crew-verify="REVOKED" data-crew-id="${escape(member.id)}">⛔ Thu hồi</button>` : ''}</div></td>`
+        const deleteNote = member.deleteRequested
+          ? `<small><b>Yêu cầu xóa</b>${member.deleteRequestReason ? ` · ${escape(member.deleteRequestReason)}` : ''}</small>`
           : '';
-        return `<tr><td><b>${escape(member.fullName)}</b>${operator}${member.identityNumber ? `<small>CCCD/CMND · ${escape(member.identityNumber)}</small>` : '<small>Chưa khai báo số giấy tờ</small>'}</td><td>${escape(member.phone || 'Chưa có số điện thoại')}<small>${escape(member.email || 'Chưa có email')}</small></td><td>${member.certificateType ? `<span class="crew-cert-type">${escape(member.certificateType)}</span>` : ''}<b>${escape(member.certificateCode || 'Chưa có mã chứng chỉ')}</b><small>${member.certificateExpiry ? `Hết hạn · ${escape(expiryLabel)}` : expiryLabel}</small></td><td><div class="crew-status-stack"><span class="crew-cert-status ${status.tone}">${status.label}</span><span class="crew-cert-status ${vm.tone}">${vm.label}</span></div>${member.verificationNote ? `<small>Ghi chú · ${escape(member.verificationNote)}</small>` : ''}</td>${verifyCell}</tr>`;
+        const restoreNote = member.restoreRequested
+          ? `<small><b>Yêu cầu khôi phục</b>${member.restoreRequestReason ? ` · ${escape(member.restoreRequestReason)}` : ''}</small>`
+          : '';
+        const isRowActive = member.isActive && !member.deletedAt;
+        const actionCell = showVerifyCol
+          ? `<td><div class="crew-verify-actions">${isRowActive && vs !== 'VERIFIED' ? `<button type="button" class="primary" data-crew-verify="VERIFIED" data-crew-id="${escape(member.id)}">✓ Xác thực</button>` : ''}${isRowActive && vs === 'PENDING' ? `<button type="button" data-crew-verify="REJECTED" data-crew-id="${escape(member.id)}">✕ Từ chối</button>` : ''}${isRowActive && vs === 'VERIFIED' ? `<button type="button" class="danger" data-crew-verify="REVOKED" data-crew-id="${escape(member.id)}">⛔ Thu hồi</button>` : ''}${!isRowActive ? '<small>Đã xóa mềm</small>' : ''}</div></td>`
+          : showAdminCol
+            ? `<td><div class="crew-verify-actions">${isRowActive
+                ? (member.deleteRequested ? `<button type="button" class="danger" data-crew-admin="delete" data-crew-id="${escape(member.id)}">✓ Duyệt xóa</button><button type="button" data-crew-admin="reject-delete" data-crew-id="${escape(member.id)}">✕ Từ chối xóa</button>` : '<small>Chỉ xem (R)</small>')
+                : (member.restoreRequested ? `<button type="button" class="primary" data-crew-admin="restore" data-crew-id="${escape(member.id)}">✓ Duyệt khôi phục</button><button type="button" data-crew-admin="reject-restore" data-crew-id="${escape(member.id)}">✕ Từ chối khôi phục</button>` : '<small>Đã xóa mềm</small>')}</div></td>`
+            : '';
+        return `<tr><td><b>${escape(member.fullName)}</b>${operator}${member.identityNumber ? `<small>CCCD/CMND · ${escape(member.identityNumber)}</small>` : '<small>Chưa khai báo số giấy tờ</small>'}</td><td>${escape(member.phone || 'Chưa có số điện thoại')}<small>${escape(member.email || 'Chưa có email')}</small></td><td>${member.certificateType ? `<span class="crew-cert-type">${escape(member.certificateType)}</span>` : ''}<b>${escape(member.certificateCode || 'Chưa có mã chứng chỉ')}</b><small>${member.certificateExpiry ? `Hết hạn · ${escape(expiryLabel)}` : expiryLabel}</small></td><td><div class="crew-status-stack"><span class="crew-cert-status ${status.tone}">${status.label}</span><span class="crew-cert-status ${vm.tone}">${vm.label}</span></div>${member.verificationNote ? `<small>Ghi chú · ${escape(member.verificationNote)}</small>` : ''}${deleteNote}${restoreNote}</td>${actionCell}</tr>`;
       }).join('')}</tbody></table></div>`
     : '<div class="crew-empty"><b>Chưa có nhân sự Crew</b><p>Chưa có phi công nào được khai báo trong phạm vi này.</p></div>';
   if (showVerifyCol) {
     $('#crewDialogContent').querySelectorAll('[data-crew-verify]').forEach(btn => {
       btn.onclick = () => onVerify(btn.dataset.crewId, btn.dataset.crewVerify, btn);
+    });
+  }
+  if (showAdminCol) {
+    $('#crewDialogContent').querySelectorAll('[data-crew-admin]').forEach(btn => {
+      btn.onclick = () => onVerify(btn.dataset.crewId, btn.dataset.crewAdmin, btn);
     });
   }
 }
@@ -446,13 +464,29 @@ function renderRow(row) {
     const regClass = reg === 'APPROVED' ? 'APPROVED' : reg === 'PENDING' ? 'PENDING' : 'REJECTED';
     const uvinStr = row.uvin ? `<b>UVIN: ${escape(row.uvin)}</b>` : '<small>Chưa cấp mã UVIN</small>';
     const noteStr = row.reviewNote ? `<small>Ghi chú: ${escape(row.reviewNote)}</small>` : '';
+    const deleteReqStr = row.deleteRequested
+      ? `<div style="margin-top:4px;"><span class="badge PENDING">Yêu cầu xóa</span>${row.deleteRequestReason ? `<small>Lý do xóa: ${escape(row.deleteRequestReason)}</small>` : ''}</div>`
+      : '';
+    const restoreReqStr = row.restoreRequested
+      ? `<div style="margin-top:4px;"><span class="badge PENDING">Yêu cầu khôi phục</span>${row.restoreRequestReason ? `<small>Lý do khôi phục: ${escape(row.restoreRequestReason)}</small>` : ''}</div>`
+      : '';
     const mgrActions = manager() && active
       ? (reg !== 'APPROVED' ? actionButton('drone-review:APPROVED', id, '✓ Duyệt & Cấp UVIN') : '')
         + (reg === 'PENDING' ? actionButton('drone-review:REJECTED', id, '✕ Từ chối') : '')
         + (reg === 'APPROVED' ? actionButton('drone-review:REVOKED', id, '⛔ Thu hồi mã') : '')
       : '';
-    const actions = (active ? actionButton('edit', id, 'Sửa') + actionButton('delete', id, 'Xóa mềm') : actionButton('restore', id, 'Khôi phục')) + mgrActions;
-    return `<td>${escape(row.serialNumber)}${detail}${uvinStr}<div><span class="badge ${regClass}">${regLabels[reg] || reg}</span></div>${noteStr}</td><td>${escape(row.model)}<small>${escape(droneTypes[row.droneType] || 'Chưa khai báo loại')}</small><small>${escape(row.owner.companyName || row.owner.fullName)}</small></td><td>${row.maxFlightTime} phút · ${row.maxSpeed} m/s</td><td>${actions}</td>`;
+    const opActions = operator() && row.owner?.id === state.me?.id
+      ? (active
+          ? actionButton('edit', id, 'Sửa') + (row.deleteRequested ? actionButton('cancel-delete-request', id, 'Hủy yêu cầu xóa') : actionButton('request-delete', id, 'Yêu cầu xóa'))
+          : (row.restoreRequested ? actionButton('cancel-restore-request', id, 'Hủy yêu cầu khôi phục') : actionButton('request-restore', id, 'Yêu cầu khôi phục')))
+      : '';
+    const admActions = admin()
+      ? (active
+          ? (row.deleteRequested ? actionButton('delete', id, '✓ Duyệt xóa') + actionButton('reject-delete', id, '✕ Từ chối xóa') : '')
+          : (row.restoreRequested ? actionButton('restore', id, '✓ Duyệt khôi phục') + actionButton('reject-restore', id, '✕ Từ chối khôi phục') : ''))
+      : '';
+    const actions = (opActions + admActions + mgrActions) || '<small>Chỉ xem (R)</small>';
+    return `<td>${escape(row.serialNumber)}${detail}${uvinStr}<div><span class="badge ${regClass}">${regLabels[reg] || reg}</span></div>${noteStr}${deleteReqStr}${restoreReqStr}</td><td>${escape(row.model)}<small>${escape(droneTypes[row.droneType] || 'Chưa khai báo loại')}</small><small>${escape(row.owner.companyName || row.owner.fullName)}</small></td><td>${row.maxFlightTime} phút · ${row.maxSpeed} m/s</td><td>${actions}</td>`;
   }
   if (state.tab === 'flights') {
     let actions = '';
@@ -502,13 +536,36 @@ function renderRow(row) {
     return `<td>${escape(row.drone.serialNumber)}${detail}<small>${escape(row.operator.companyName || row.operator.fullName)}</small>${crewNote}${row.submissionId ? `<small>Đợt gửi ${escape(row.submissionId)} · ${escape(row.uavCount)} UAV, duyệt riêng từng UAV</small>` : ''}</td><td><b>${escape(routeName(row))}</b><small>Cất cánh ${escape(formatTime(row.startTime))}</small><small>Hạ cánh ${escape(formatTime(row.endTime))}</small></td><td><span class="badge ${row.status}">${labels[row.status]}</span>${row.reviewedAt ? `<small>Xét duyệt ${escape(formatTime(row.reviewedAt))}</small>` : ''}${row.reviewedBy ? `<small>Người xét duyệt: ${escape(row.reviewedBy)}</small>` : ''}${row.reviewNote ? `<p class="review-note">${escape(row.reviewNote)}</p>` : ''}<details><summary>Xem lộ trình · ${escape(row.altitudeReference || 'AMSL')}</summary>${routePreview(row)}${jsonBlock}</details></td><td>${actions}</td>`;
   }
   if (state.tab === 'crew') {
-    const actions = businessOperator()
-      ? (active ? actionButton('edit', id, 'Sửa') + actionButton('delete', id, 'Xóa mềm') : actionButton('restore', id, 'Khôi phục'))
-      : '<small>Chỉ xem (R)</small>';
+    const vs = row.verificationStatus || 'PENDING';
+    const mgrActions = manager() && active
+      ? (vs !== 'VERIFIED' ? actionButton('crew-verify:VERIFIED', id, '✓ Xác thực') : '')
+        + (vs === 'PENDING' ? actionButton('crew-verify:REJECTED', id, '✕ Từ chối') : '')
+        + (vs === 'VERIFIED' ? actionButton('crew-verify:REVOKED', id, '⛔ Thu hồi') : '')
+      : '';
+    const opActions = businessOperator() && row.operatorId === state.me?.id
+      ? (active
+          ? actionButton('edit', id, 'Sửa') + (row.deleteRequested ? actionButton('cancel-delete-request', id, 'Hủy yêu cầu xóa') : actionButton('request-delete', id, 'Yêu cầu xóa'))
+          : (row.restoreRequested ? actionButton('cancel-restore-request', id, 'Hủy yêu cầu khôi phục') : actionButton('request-restore', id, 'Yêu cầu khôi phục')))
+      : '';
+    const admActions = admin()
+      ? (active
+          ? (row.deleteRequested ? actionButton('delete', id, '✓ Duyệt xóa') + actionButton('reject-delete', id, '✕ Từ chối xóa') : '')
+          : (row.restoreRequested ? actionButton('restore', id, '✓ Duyệt khôi phục') + actionButton('reject-restore', id, '✕ Từ chối khôi phục') : ''))
+      : '';
+    const actions = (opActions + admActions + mgrActions) || '<small>Chỉ xem (R)</small>';
     const certBadge = row.certificateType ? `<span class="badge APPROVED">${escape(row.certificateType)}</span> ` : '';
     const certInfo = row.certificateCode ? `<b>${escape(row.certificateCode)}</b>` : '<small>Chưa khai báo mã</small>';
     const expiryInfo = row.certificateExpiry ? `<small>Hết hạn: ${escape(row.certificateExpiry)}</small>` : '';
-    return `<td><b>${escape(row.fullName)}</b>${detail}${row.identityNumber ? `<small>CCCD: ${escape(row.identityNumber)}</small>` : ''}${staff() && row.operatorName ? `<small>Doanh nghiệp: ${escape(row.operatorName)}</small>` : ''}</td><td>${escape(row.phone || '—')}<small>${escape(row.email || '')}</small></td><td>${certBadge}${certInfo}${expiryInfo}</td><td>${actions}</td>`;
+    const vsLabels = {PENDING: 'Chờ xác thực', VERIFIED: 'Đã xác thực', REJECTED: 'Từ chối', REVOKED: 'Đã thu hồi'};
+    const vsClass = vs === 'VERIFIED' ? 'APPROVED' : vs === 'PENDING' ? 'PENDING' : 'REJECTED';
+    const vsNote = row.verificationNote ? `<small>Lý do/Ghi chú: ${escape(row.verificationNote)}</small>` : '';
+    const deleteReqStr = row.deleteRequested
+      ? `<div style="margin-top:4px;"><span class="badge PENDING">Yêu cầu xóa</span>${row.deleteRequestReason ? `<small>Lý do xóa: ${escape(row.deleteRequestReason)}</small>` : ''}</div>`
+      : '';
+    const restoreReqStr = row.restoreRequested
+      ? `<div style="margin-top:4px;"><span class="badge PENDING">Yêu cầu khôi phục</span>${row.restoreRequestReason ? `<small>Lý do khôi phục: ${escape(row.restoreRequestReason)}</small>` : ''}</div>`
+      : '';
+    return `<td><b>${escape(row.fullName)}</b>${detail}${row.identityNumber ? `<small>CCCD: ${escape(row.identityNumber)}</small>` : ''}${staff() && row.operatorName ? `<small>Doanh nghiệp: ${escape(row.operatorName)}</small>` : ''}</td><td>${escape(row.phone || '—')}<small>${escape(row.email || '')}</small></td><td>${certBadge}${certInfo}${expiryInfo}<div><span class="badge ${vsClass}">${vsLabels[vs] || vs}</span></div>${vsNote}${deleteReqStr}${restoreReqStr}</td><td>${actions}</td>`;
   }
   if (state.tab === 'safety') {
     const actions = manager()
@@ -1026,28 +1083,72 @@ $('#list').addEventListener('click', event => {
       const nextStatus = action.split(':')[1];
       const reviewNote = nextStatus === 'APPROVED'
         ? (prompt('Ghi chú duyệt định danh UAV (tùy chọn):', '') ?? null)
-        : prompt(`Nhập lý do ${nextStatus === 'REJECTED' ? 'từ chối' : 'thu hồi mã UVIN'}:`);
+        : prompt(`Nhập lý do ${nextStatus === 'REJECTED' ? 'từ chối' : 'thu hồi mã UVIN'} (bắt buộc):`);
       if (reviewNote === null) return;
+      if (nextStatus !== 'APPROVED' && !reviewNote.trim()) {
+        throw new Error('Vui lòng nhập lý do khi từ chối hoặc thu hồi định danh UAV.');
+      }
       await api('/drones/' + row.id + '/review', 'PUT', {status: nextStatus, reviewNote});
       await load();
       notice(`Đã cập nhật trạng thái UAV: ${nextStatus}.`);
       return;
     }
+    if (action && action.startsWith('crew-verify:')) {
+      const nextStatus = action.split(':')[1];
+      const verificationNote = nextStatus === 'VERIFIED'
+        ? (prompt('Ghi chú xác thực (tùy chọn):', '') ?? null)
+        : prompt(`Nhập lý do ${nextStatus === 'REJECTED' ? 'từ chối' : 'thu hồi chứng chỉ'} (bắt buộc):`);
+      if (verificationNote === null) return;
+      if (nextStatus !== 'VERIFIED' && !verificationNote.trim()) {
+        throw new Error('Vui lòng nhập lý do khi từ chối hoặc thu hồi chứng chỉ Crew.');
+      }
+      await api('/crew/' + row.id + '/verify', 'PUT', {status: nextStatus, verificationNote});
+      await load();
+      notice(`Đã cập nhật trạng thái chứng chỉ Crew: ${nextStatus}.`);
+      return;
+    }
     if (action === 'view-crew') {
       const subtitle = `Doanh nghiệp: ${row.companyName || row.fullName} (${row.taxCode || row.username})`;
+      const filterEl = $('#crewDialogActiveFilter');
+      if (filterEl) filterEl.value = 'true';
+      setCrewDialogFullscreen(false);
       const loadAndRenderCrew = async () => {
-        const items = await allPages('/crew?operatorId=' + encodeURIComponent(row.id) + '&isActive=true');
+        const isActive = filterEl ? filterEl.value : 'true';
+        const items = await allPages('/crew?operatorId=' + encodeURIComponent(row.id) + '&isActive=' + encodeURIComponent(isActive));
         if (state.tab !== 'users' || generation !== state.generation) return;
         renderCrewDirectory(items, subtitle, false, (crewId, st, btn) => run(async () => {
+          if (['delete', 'reject-delete', 'restore', 'reject-restore'].includes(st)) {
+            const confirmMsg = {
+              delete: 'Xác nhận duyệt xóa mềm nhân sự Crew này?',
+              'reject-delete': 'Xác nhận từ chối yêu cầu xóa nhân sự Crew này?',
+              restore: 'Xác nhận duyệt khôi phục nhân sự Crew này?',
+              'reject-restore': 'Xác nhận từ chối yêu cầu khôi phục nhân sự Crew này?'
+            }[st];
+            if (!confirm(confirmMsg)) return;
+            if (st === 'delete') await api('/crew/' + crewId, 'DELETE');
+            else await api('/crew/' + crewId + '/' + st, 'PUT');
+            await loadAndRenderCrew();
+            notice({
+              delete: 'Đã xóa mềm nhân sự Crew.',
+              'reject-delete': 'Đã từ chối yêu cầu xóa nhân sự Crew.',
+              restore: 'Đã khôi phục nhân sự Crew.',
+              'reject-restore': 'Đã từ chối yêu cầu khôi phục nhân sự Crew.'
+            }[st]);
+            return;
+          }
           const note = st === 'VERIFIED'
             ? (prompt('Ghi chú xác thực (tùy chọn):', '') ?? null)
-            : prompt('Nhập lý do từ chối / thu hồi:');
+            : prompt('Nhập lý do từ chối / thu hồi (bắt buộc):');
           if (note === null) return;
+          if (st !== 'VERIFIED' && !note.trim()) {
+            throw new Error('Vui lòng nhập lý do khi từ chối hoặc thu hồi chứng chỉ Crew.');
+          }
           await api('/crew/' + crewId + '/verify', 'PUT', {status: st, verificationNote: note});
           await loadAndRenderCrew();
           notice('Đã cập nhật trạng thái xác thực chứng chỉ Crew.');
         }, btn));
       };
+      if (filterEl) filterEl.onchange = () => run(loadAndRenderCrew);
       await loadAndRenderCrew();
       $('#crewDialog').showModal();
       return;
@@ -1125,9 +1226,21 @@ $('#list').addEventListener('click', event => {
       if (form.elements.password) form.elements.password.value = '';
       form.scrollIntoView({behavior: 'smooth'}); return;
     }
-    if (['delete', 'cancel', 'lock'].includes(action) && !confirm('Xác nhận ' + button.textContent.toLowerCase() + '?')) return;
+    if (['delete', 'cancel', 'lock', 'cancel-delete-request', 'reject-delete', 'cancel-restore-request', 'reject-restore'].includes(action) && !confirm('Xác nhận ' + button.textContent.toLowerCase() + '?')) return;
     const path = '/' + (state.tab === 'safety' ? 'safety-configs' : state.tab) + '/' + row.id;
-    if (action === 'delete') await api(path, 'DELETE');
+    if (action === 'request-delete') {
+      const reason = prompt('Nhập lý do yêu cầu xóa (tùy chọn):', '');
+      if (reason === null) return;
+      await api(path + '/request-delete', 'POST', {reason});
+    } else if (action === 'cancel-delete-request') {
+      await api(path + '/request-delete', 'DELETE');
+    } else if (action === 'request-restore') {
+      const reason = prompt('Nhập lý do yêu cầu khôi phục (tùy chọn):', '');
+      if (reason === null) return;
+      await api(path + '/request-restore', 'POST', {reason});
+    } else if (action === 'cancel-restore-request') {
+      await api(path + '/request-restore', 'DELETE');
+    } else if (action === 'delete') await api(path, 'DELETE');
     else if (action.startsWith('status:')) {
       const nextStatus = action.split(':')[1];
       await api(path + '/status', 'PUT', {status: nextStatus});
@@ -1161,6 +1274,32 @@ $('#reviewDialog').addEventListener('cancel', event => {
 });
 $('#deliveryClose').onclick = () => $('#deliveryDialog').close();
 if ($('#crewDialogClose')) $('#crewDialogClose').onclick = () => $('#crewDialog').close();
+let crewDialogIsFullscreen = false;
+function setCrewDialogFullscreen(expanded) {
+  crewDialogIsFullscreen = Boolean(expanded);
+  const dlg = $('#crewDialog');
+  const btn = $('#crewDialogFullscreen');
+  if (!dlg || !btn) return;
+  if (crewDialogIsFullscreen) {
+    dlg.style.width = '100vw';
+    dlg.style.maxWidth = '100vw';
+    dlg.style.height = '100vh';
+    dlg.style.maxHeight = '100vh';
+    dlg.style.margin = '0';
+    dlg.style.borderRadius = '0';
+    btn.textContent = '🗗 Thu nhỏ';
+  } else {
+    dlg.style.width = '';
+    dlg.style.maxWidth = '';
+    dlg.style.height = '';
+    dlg.style.maxHeight = '';
+    dlg.style.margin = '';
+    dlg.style.borderRadius = '';
+    btn.textContent = '⛶ Toàn màn hình';
+  }
+}
+if ($('#crewDialogFullscreen')) $('#crewDialogFullscreen').onclick = () => setCrewDialogFullscreen(!crewDialogIsFullscreen);
+if ($('#crewDialog')) $('#crewDialog').addEventListener('close', () => setCrewDialogFullscreen(false));
 let trackerIsFullscreen = false;
 function setTrackerFullscreen(expanded) {
   trackerIsFullscreen = Boolean(expanded);

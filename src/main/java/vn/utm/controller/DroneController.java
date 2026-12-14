@@ -90,22 +90,68 @@ public class DroneController {
 
     @PutMapping("/drones/{id}")
     @Operation(tags = {
-            "UAV" }, summary = "Cập nhật UAV", description = "Chủ sở hữu hoặc ADMIN/MANAGER. Bỏ ownerId để giữ chủ sở hữu; bỏ droneType để giữ phân loại hiện có.")
+            "UAV" }, summary = "Cập nhật UAV", description = "Chỉ OPERATOR chủ sở hữu. Khi cập nhật, trạng thái định danh chuyển về PENDING để Manager thẩm định lại.")
     public DroneResponse updateDrone(@PathVariable UUID id, @Valid @RequestBody DroneRequest request,
             @Parameter(hidden = true) HttpSession session) {
         return DroneResponse.from(service.saveDrone(id, request, auth.requireAccount(session)));
     }
 
+    @PostMapping("/drones/{id}/request-delete")
+    @Operation(tags = {
+            "UAV" }, summary = "Gửi yêu cầu xóa UAV", description = "Chỉ OPERATOR chủ sở hữu; từ chối nếu UAV còn kế hoạch bay chưa kết thúc.")
+    public DroneResponse requestDeleteDrone(@PathVariable UUID id,
+            @Valid @RequestBody(required = false) DeleteRequestDto request,
+            @Parameter(hidden = true) HttpSession session) {
+        return DroneResponse.from(service.requestDroneDelete(id, request == null ? null : request.reason(), auth.requireAccount(session)));
+    }
+
+    @DeleteMapping("/drones/{id}/request-delete")
+    @Operation(tags = {
+            "UAV" }, summary = "Hủy yêu cầu xóa UAV", description = "Chỉ OPERATOR chủ sở hữu.")
+    public DroneResponse cancelDeleteRequest(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
+        return DroneResponse.from(service.cancelDroneDeleteRequest(id, auth.requireAccount(session)));
+    }
+
+    @PutMapping("/drones/{id}/reject-delete")
+    @Operation(tags = {
+            "UAV" }, summary = "Từ chối yêu cầu xóa UAV", description = "Chỉ ADMIN.")
+    public DroneResponse rejectDeleteRequest(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
+        return DroneResponse.from(service.rejectDroneDeleteRequest(id, auth.requireAccount(session)));
+    }
+
+    @PostMapping("/drones/{id}/request-restore")
+    @Operation(tags = {
+            "UAV" }, summary = "Gửi yêu cầu khôi phục UAV", description = "Chỉ OPERATOR chủ sở hữu đối với UAV đã xóa mềm.")
+    public DroneResponse requestRestoreDrone(@PathVariable UUID id,
+            @Valid @RequestBody(required = false) DeleteRequestDto request,
+            @Parameter(hidden = true) HttpSession session) {
+        return DroneResponse.from(service.requestDroneRestore(id, request == null ? null : request.reason(), auth.requireAccount(session)));
+    }
+
+    @DeleteMapping("/drones/{id}/request-restore")
+    @Operation(tags = {
+            "UAV" }, summary = "Hủy yêu cầu khôi phục UAV", description = "Chỉ OPERATOR chủ sở hữu.")
+    public DroneResponse cancelRestoreRequest(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
+        return DroneResponse.from(service.cancelDroneRestoreRequest(id, auth.requireAccount(session)));
+    }
+
+    @PutMapping("/drones/{id}/reject-restore")
+    @Operation(tags = {
+            "UAV" }, summary = "Từ chối yêu cầu khôi phục UAV", description = "Chỉ ADMIN.")
+    public DroneResponse rejectRestoreRequest(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
+        return DroneResponse.from(service.rejectDroneRestoreRequest(id, auth.requireAccount(session)));
+    }
+
     @PutMapping("/drones/{id}/restore")
     @Operation(tags = {
-            "UAV" }, summary = "Khôi phục UAV", description = "Chủ sở hữu hoặc ADMIN/MANAGER; chủ sở hữu phải còn hoạt động.")
+            "UAV" }, summary = "Khôi phục UAV", description = "Chỉ ADMIN khi đã có yêu cầu khôi phục từ OPERATOR; chủ sở hữu phải còn hoạt động.")
     public DroneResponse restoreDrone(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         return DroneResponse.from(service.changeDrone(id, true, auth.requireAccount(session)));
     }
 
     @DeleteMapping("/drones/{id}")
     @Operation(tags = {
-            "UAV" }, summary = "Xóa mềm UAV", description = "Chủ sở hữu hoặc ADMIN/MANAGER; từ chối khi UAV còn kế hoạch chưa kết thúc.")
+            "UAV" }, summary = "Xóa mềm UAV", description = "Chỉ ADMIN khi đã có yêu cầu xóa từ OPERATOR; từ chối khi UAV còn kế hoạch chưa kết thúc.")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteDrone(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         service.changeDrone(id, false, auth.requireAccount(session));

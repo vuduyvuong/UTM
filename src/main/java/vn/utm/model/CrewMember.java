@@ -45,6 +45,26 @@ public class CrewMember extends BaseEntity {
     @Column(length = 500)
     private String verificationNote;
 
+    private Boolean deleteRequested = false;
+
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.TIMESTAMP)
+    private Instant deleteRequestedAt;
+
+    private UUID deleteRequestedBy;
+
+    @Column(length = 500)
+    private String deleteRequestReason;
+
+    private Boolean restoreRequested = false;
+
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.TIMESTAMP)
+    private Instant restoreRequestedAt;
+
+    private UUID restoreRequestedBy;
+
+    @Column(length = 500)
+    private String restoreRequestReason;
+
     public UserAccount getOperator() { return operator; }
     public void setOperator(UserAccount operator) { this.operator = operator; }
     public String getFullName() { return fullName; }
@@ -71,4 +91,32 @@ public class CrewMember extends BaseEntity {
     public void setVerifiedBy(UUID verifiedBy) { this.verifiedBy = verifiedBy; }
     public String getVerificationNote() { return verificationNote; }
     public void setVerificationNote(String verificationNote) { this.verificationNote = verificationNote; }
+    public boolean isDeleteRequested() { return Boolean.TRUE.equals(deleteRequested); }
+    public void setDeleteRequested(boolean deleteRequested) { this.deleteRequested = deleteRequested; }
+    public Instant getDeleteRequestedAt() { return deleteRequestedAt; }
+    public void setDeleteRequestedAt(Instant deleteRequestedAt) { this.deleteRequestedAt = deleteRequestedAt; }
+    public UUID getDeleteRequestedBy() { return deleteRequestedBy; }
+    public void setDeleteRequestedBy(UUID deleteRequestedBy) { this.deleteRequestedBy = deleteRequestedBy; }
+    public String getDeleteRequestReason() { return deleteRequestReason; }
+    public void setDeleteRequestReason(String deleteRequestReason) { this.deleteRequestReason = deleteRequestReason; }
+    public void clearDeleteRequest() {
+        this.deleteRequested = false;
+        this.deleteRequestedAt = null;
+        this.deleteRequestedBy = null;
+        this.deleteRequestReason = null;
+    }
+    public boolean isRestoreRequested() { return Boolean.TRUE.equals(restoreRequested); }
+    public void setRestoreRequested(boolean restoreRequested) { this.restoreRequested = restoreRequested; }
+    public Instant getRestoreRequestedAt() { return restoreRequestedAt; }
+    public void setRestoreRequestedAt(Instant restoreRequestedAt) { this.restoreRequestedAt = restoreRequestedAt; }
+    public UUID getRestoreRequestedBy() { return restoreRequestedBy; }
+    public void setRestoreRequestedBy(UUID restoreRequestedBy) { this.restoreRequestedBy = restoreRequestedBy; }
+    public String getRestoreRequestReason() { return restoreRequestReason; }
+    public void setRestoreRequestReason(String restoreRequestReason) { this.restoreRequestReason = restoreRequestReason; }
+    public void clearRestoreRequest() {
+        this.restoreRequested = false;
+        this.restoreRequestedAt = null;
+        this.restoreRequestedBy = null;
+        this.restoreRequestReason = null;
+    }
 }

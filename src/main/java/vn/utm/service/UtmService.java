@@ -131,22 +131,27 @@ public class UtmService {
     }
 
     public Drone saveDrone(UUID id, DroneRequest request, UserAccount actor) {
-        if (id == null) auth.requireOperator(actor);
+        auth.requireOperator(actor);
         Drone drone = id == null ? new Drone() : live(drone(id, actor));
-        UUID ownerId = request.ownerId() != null ? request.ownerId()
-                : id == null ? actor.getId() : drone.getOwner().getId();
-        auth.requireOwner(ownerId, actor);
+        if (id != null && !drone.getOwner().getId().equals(actor.getId())) {
+            auth.deny();
+        }
+        UUID ownerId = actor.getId();
         UserAccount owner = live(user(ownerId, actor));
         if (owner.isLocked()) throw new IllegalArgumentException("Chủ sở hữu đang bị khóa");
         if (drones.findBySerialNumber(request.serialNumber().trim()).filter(d -> !d.getId().equals(id)).isPresent())
             throw new IllegalArgumentException("Số sê-ri đã tồn tại");
-        if (id != null && !drone.getOwner().getId().equals(ownerId) && hasOpenFlight(id))
-            throw new IllegalArgumentException("Drone còn kế hoạch bay chưa kết thúc");
         if (!Double.isFinite(request.maxSpeed())) throw new IllegalArgumentException("Tốc độ không hợp lệ");
         drone.setOwner(owner); drone.setSerialNumber(request.serialNumber().trim()); drone.setModel(request.model().trim());
         // Legacy clients may omit type; do not guess or erase an existing classification.
         if (request.droneType() != null) drone.setDroneType(request.droneType());
         drone.setMaxFlightTime(request.maxFlightTime()); drone.setMaxSpeed(request.maxSpeed());
+        if (id != null && drone.getRegistrationStatus() != RegistrationStatus.PENDING) {
+            drone.setRegistrationStatus(RegistrationStatus.PENDING);
+            drone.setReviewedAt(null);
+            drone.setReviewedBy(null);
+            drone.setReviewNote(null);
+        }
         drone.recordActor(actor.getId()); drones.save(drone); log(actor, "DRONE_SAVE", drone.getSerialNumber());
         return drone;
     }
@@ -156,12 +161,99 @@ public class UtmService {
                 cb.isNull(root.get("deletedAt")), root.get("status").in(FlightStatus.PENDING, FlightStatus.APPROVED, FlightStatus.ACTIVE)));
     }
 
-    public Drone changeDrone(UUID id, boolean restore, UserAccount actor) {
+    public Drone requestDroneDelete(UUID id, String reason, UserAccount actor) {
+        auth.requireOperator(actor);
+        Drone drone = live(drone(id, actor));
+        if (!drone.getOwner().getId().equals(actor.getId())) auth.deny();
+        if (hasOpenFlight(id)) throw new IllegalArgumentException("Drone còn kế hoạch bay chưa kết thúc");
+        drone.setDeleteRequested(true);
+        drone.setDeleteRequestedAt(Instant.now());
+        drone.setDeleteRequestedBy(actor.getId());
+        drone.setDeleteRequestReason(trimToNull(reason));
+        drone.recordActor(actor.getId());
+        log(actor, "DRONE_DELETE_REQUEST", drone.getSerialNumber());
+        return drone;
+    }
+
+    public Drone cancelDroneDeleteRequest(UUID id, UserAccount actor) {
+        auth.requireOperator(actor);
+        Drone drone = live(drone(id, actor));
+        if (!drone.getOwner().getId().equals(actor.getId())) auth.deny();
+        drone.clearDeleteRequest();
+        drone.recordActor(actor.getId());
+        log(actor, "DRONE_DELETE_REQUEST_CANCEL", drone.getSerialNumber());
+        return drone;
+    }
+
+    public Drone rejectDroneDeleteRequest(UUID id, UserAccount actor) {
+        auth.requireAdmin(actor);
+        Drone drone = live(drone(id, actor));
+        drone.clearDeleteRequest();
+        drone.recordActor(actor.getId());
+        log(actor, "DRONE_DELETE_REJECT", drone.getSerialNumber());
+        return drone;
+    }
+
+    public Drone requestDroneRestore(UUID id, String reason, UserAccount actor) {
+        auth.requireOperator(actor);
         Drone drone = drone(id, actor);
-        if (restore) { live(drone.getOwner()); drone.restore(actor.getId()); }
-        else {
+        if (!drone.getOwner().getId().equals(actor.getId())) auth.deny();
+        if (drone.isActive() && drone.getDeletedAt() == null) {
+            throw new IllegalArgumentException("UAV đang hoạt động, không cần yêu cầu khôi phục");
+        }
+        drone.setRestoreRequested(true);
+        drone.setRestoreRequestedAt(Instant.now());
+        drone.setRestoreRequestedBy(actor.getId());
+        drone.setRestoreRequestReason(trimToNull(reason));
+        drone.recordActor(actor.getId());
+        log(actor, "DRONE_RESTORE_REQUEST", drone.getSerialNumber());
+        return drone;
+    }
+
+    public Drone cancelDroneRestoreRequest(UUID id, UserAccount actor) {
+        auth.requireOperator(actor);
+        Drone drone = drone(id, actor);
+        if (!drone.getOwner().getId().equals(actor.getId())) auth.deny();
+        drone.clearRestoreRequest();
+        drone.recordActor(actor.getId());
+        log(actor, "DRONE_RESTORE_REQUEST_CANCEL", drone.getSerialNumber());
+        return drone;
+    }
+
+    public Drone rejectDroneRestoreRequest(UUID id, UserAccount actor) {
+        auth.requireAdmin(actor);
+        Drone drone = drone(id, actor);
+        if (drone.isActive() && drone.getDeletedAt() == null) {
+            throw new IllegalArgumentException("UAV đang hoạt động");
+        }
+        drone.clearRestoreRequest();
+        drone.recordActor(actor.getId());
+        log(actor, "DRONE_RESTORE_REJECT", drone.getSerialNumber());
+        return drone;
+    }
+
+    public Drone changeDrone(UUID id, boolean restore, UserAccount actor) {
+        auth.requireAdmin(actor);
+        Drone drone = drone(id, actor);
+        if (restore) {
+            if (drone.isActive() && drone.getDeletedAt() == null) {
+                throw new IllegalArgumentException("UAV đang hoạt động");
+            }
+            if (!drone.isRestoreRequested()) {
+                throw new IllegalArgumentException("Chỉ khôi phục UAV khi đã có yêu cầu khôi phục từ người vận hành");
+            }
+            live(drone.getOwner());
+            drone.clearDeleteRequest();
+            drone.clearRestoreRequest();
+            drone.restore(actor.getId());
+        } else {
             live(drone);
+            if (!drone.isDeleteRequested()) {
+                throw new IllegalArgumentException("Chỉ xóa mềm UAV khi đã có yêu cầu xóa từ người vận hành");
+            }
             if (hasOpenFlight(id)) throw new IllegalArgumentException("Drone còn kế hoạch bay chưa kết thúc");
+            drone.clearDeleteRequest();
+            drone.clearRestoreRequest();
             drone.softDelete(actor.getId());
         }
         log(actor, restore ? "DRONE_RESTORE" : "DRONE_DELETE", id.toString());
@@ -359,6 +451,10 @@ public class UtmService {
         if (status == null || status == RegistrationStatus.PENDING) {
             throw new IllegalArgumentException("Trạng thái thẩm định UAV chỉ hỗ trợ APPROVED, REJECTED hoặc REVOKED");
         }
+        String trimmedNote = trimToNull(reviewNote);
+        if ((status == RegistrationStatus.REJECTED || status == RegistrationStatus.REVOKED) && trimmedNote == null) {
+            throw new IllegalArgumentException("Vui lòng nhập lý do khi từ chối hoặc thu hồi định danh UAV");
+        }
         Drone drone = live(drone(id, actor));
         drone.setRegistrationStatus(status);
         if (status == RegistrationStatus.APPROVED && (drone.getUvin() == null || drone.getUvin().isBlank())) {
@@ -366,7 +462,7 @@ public class UtmService {
         }
         drone.setReviewedAt(Instant.now());
         drone.setReviewedBy(actor.getId());
-        drone.setReviewNote(trimToNull(reviewNote));
+        drone.setReviewNote(trimmedNote);
         drone.recordActor(actor.getId());
         log(actor, "DRONE_REVIEW", drone.getSerialNumber() + ":" + status + (drone.getUvin() != null ? ":" + drone.getUvin() : ""));
         return drone;
