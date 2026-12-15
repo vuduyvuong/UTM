@@ -297,7 +297,7 @@ async function choices() {
 }
 
 async function tab(name) {
-  if ((['users', 'integrations', 'safety'].includes(name) && !staff()) || (name === 'roles' && !admin()) || (name === 'crew' && !canViewCrew())) return;
+  if ((['users', 'integrations'].includes(name) && !staff()) || (name === 'roles' && !admin()) || (name === 'crew' && !canViewCrew())) return;
   state.tab = name;
   state.page = 0;
   state.rows = [];
@@ -314,7 +314,7 @@ async function tab(name) {
   if ($('#zoneCategoryFilter')) { $('#zoneCategoryFilter').value = ''; $('#zoneCategoryFilter').hidden = name !== 'geozones'; }
   if ($('#droneRegFilter')) { $('#droneRegFilter').value = ''; $('#droneRegFilter').hidden = name !== 'drones'; }
   if ($('#logActionFilter')) { $('#logActionFilter').value = ''; $('#logActionFilter').hidden = !(name === 'logs' && staff()); }
-  $('#flightFilter').value = name === 'flights' && admin() ? 'PENDING' : '';
+  $('#flightFilter').value = name === 'flights' && admin() ? 'PENDING,APPROVED' : '';
   $('#flightFilter').hidden = name !== 'flights';
   $('#integrationFilter').hidden = name !== 'integrations';
   $('#activeFilter').hidden = name === 'integrations';
@@ -539,6 +539,9 @@ function renderRow(row) {
     if (active && operator() && row.operator.id === state.me.id) {
       if (row.status === 'APPROVED') {
         actions += actionButton('status:ACTIVE', id, '▶ Bắt đầu');
+        if (new Date(row.startTime) > new Date()) {
+          actions += actionButton('cancel', id, 'Hủy kế hoạch');
+        }
       } else if (row.status === 'ACTIVE') {
         const isPaused = state.pausedFlights.has(id);
         const isCompleted = state.completedFlights.has(id);
@@ -670,8 +673,7 @@ async function load() {
     if ($('#zoneCategoryFilter')?.value) params.set('category', $('#zoneCategoryFilter').value);
   }
   if (requestedTab === 'users' && $('#lockedFilter').value) params.set('isLocked', $('#lockedFilter').value);
-  if (requestedTab === 'flights' && $('#flightFilter').value === 'approved') path += '/active-or-approved';
-  if (requestedTab === 'flights' && $('#flightFilter').value && $('#flightFilter').value !== 'approved') params.set('status', $('#flightFilter').value);
+  if (requestedTab === 'flights' && $('#flightFilter').value) params.set('status', $('#flightFilter').value);
   if (requestedTab === 'logs' && staff() && $('#logActionFilter')?.value) params.set('type', $('#logActionFilter').value);
   let result;
   try {
@@ -1115,7 +1117,7 @@ $('#flightForm').addEventListener('submit', event => {
       while ($('#waypoints').children.length < 2) addWaypoint();
       await choices();
       state.page = 0;
-      $('#flightFilter').value = 'PENDING';
+      $('#flightFilter').value = 'PENDING,APPROVED';
       await load();
       notice(`Đã gửi ${flights.length} kế hoạch chờ duyệt thành công. ADMIN sẽ xét duyệt từng UAV.`);
     } catch (err) {
@@ -1473,6 +1475,9 @@ $('#reviewForm').addEventListener('submit', event => {
     $('#reviewClose').disabled = true;
     try {
       const note = $('#reviewForm').elements.reviewNote.value.trim();
+      if ((review.status === 'REJECTED' || review.status === 'REVOKE') && !note) {
+        throw new Error(review.status === 'REVOKE' ? 'Vui lòng nhập lý do khi thu hồi phép bay.' : 'Vui lòng nhập lý do khi từ chối kế hoạch bay.');
+      }
       if (review.status === 'REVOKE') {
         await api('/flights/' + review.id + '/revoke', 'PUT', {reviewNote: note});
       } else {

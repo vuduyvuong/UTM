@@ -39,7 +39,7 @@ public class FlightController {
 
     @PutMapping("/flights/{id}/status")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Xét duyệt hoặc cập nhật trạng thái", description = "Chỉ ADMIN duyệt/từ chối PENDING. OPERATOR chủ sở hữu (hoặc ADMIN/MANAGER) cập nhật APPROVED → ACTIVE → COMPLETED. Ghi chú xét duyệt được gửi lại người vận hành; khi duyệt tạo bản tin bàn giao.")
+            "Kế hoạch bay" }, summary = "Xét duyệt hoặc cập nhật trạng thái", description = "Chỉ ADMIN duyệt/từ chối PENDING (bắt buộc lý do khi từ chối). OPERATOR chủ sở hữu (hoặc ADMIN) cập nhật APPROVED → ACTIVE → COMPLETED. Khi duyệt tạo bản tin bàn giao.")
     public FlightPlanResponse flightStatus(@PathVariable UUID id, @Valid @RequestBody StatusRequest request,
             @Parameter(hidden = true) HttpSession session) {
         return FlightPlanResponse
@@ -48,7 +48,7 @@ public class FlightController {
 
     @PutMapping("/flights/{id}/revoke")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Thu hồi phép bay đã duyệt", description = "Chỉ ADMIN. Thu hồi kế hoạch APPROVED/ACTIVE (ví dụ khi có UVR khẩn cấp) và phát bản tin hủy sang mô phỏng/giám sát.")
+            "Kế hoạch bay" }, summary = "Thu hồi phép bay đã duyệt", description = "Chỉ ADMIN (bắt buộc lý do). Thu hồi kế hoạch APPROVED/ACTIVE (ví dụ khi có UVR khẩn cấp) và phát bản tin hủy sang mô phỏng/giám sát.")
     public FlightPlanResponse revoke(@PathVariable UUID id,
             @RequestBody(required = false) Map<String, String> body,
             @Parameter(hidden = true) HttpSession session) {
@@ -75,7 +75,7 @@ public class FlightController {
 
     @PutMapping("/flights/{id}/restore")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Khôi phục bản ghi kế hoạch", description = "ADMIN/MANAGER. Chỉ bỏ xóa mềm, không thay đổi trạng thái phê duyệt.")
+            "Kế hoạch bay" }, summary = "Khôi phục bản ghi kế hoạch", description = "Chỉ ADMIN. Chỉ bỏ xóa mềm, không thay đổi trạng thái phê duyệt.")
     public FlightPlanResponse restoreFlight(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         return FlightPlanResponse.from(service.restoreFlight(id, auth.requireAccount(session)));
     }

@@ -453,12 +453,17 @@ public class UtmService {
     }
 
     public FlightPlan status(UUID id, FlightStatus next, String reviewNote, UserAccount actor) {
+        String note = trimToNull(reviewNote);
         if (next == FlightStatus.APPROVED || next == FlightStatus.REJECTED) {
             auth.requireAdmin(actor);
+            if (next == FlightStatus.REJECTED && note == null) {
+                throw new IllegalArgumentException("Vui lòng nhập lý do khi từ chối kế hoạch bay");
+            }
         } else if (next == FlightStatus.ACTIVE || next == FlightStatus.COMPLETED) {
-            if (!auth.isStaff(actor) && !actor.getRole().getCode().equals("OPERATOR")) auth.deny();
+            String role = actor.getRole().getCode();
+            if (!role.equals("ADMIN") && !role.equals("OPERATOR")) auth.deny();
         } else {
-            auth.requireStaff(actor);
+            auth.requireAdmin(actor);
         }
         FlightPlan flight = editableFlight(id, actor);
         boolean valid = switch (flight.getStatus()) {
@@ -476,7 +481,7 @@ public class UtmService {
         }
         if (next == FlightStatus.APPROVED || next == FlightStatus.REJECTED) {
             flight.setReviewedAt(Instant.now()); flight.setReviewedBy(actor.getId());
-            flight.setReviewNote(trimToNull(reviewNote));
+            flight.setReviewNote(note);
         }
         flight.setStatus(next); flight.recordActor(actor.getId()); log(actor, "FLIGHT_STATUS", id + ":" + next);
         if (next == FlightStatus.APPROVED) integration.publish(flight, "flightplan.accepted");
@@ -486,14 +491,17 @@ public class UtmService {
 
     public FlightPlan revoke(UUID id, String reviewNote, UserAccount actor) {
         auth.requireAdmin(actor);
+        String note = trimToNull(reviewNote);
+        if (note == null) {
+            throw new IllegalArgumentException("Vui lòng nhập lý do khi thu hồi phép bay");
+        }
         FlightPlan flight = editableFlight(id, actor);
         if (!Set.of(FlightStatus.APPROVED, FlightStatus.ACTIVE).contains(flight.getStatus()))
             throw new IllegalArgumentException("Chỉ thu hồi phép bay đang ở trạng thái Đã duyệt hoặc Đang bay");
-        String note = trimToNull(reviewNote);
         flight.setStatus(FlightStatus.CANCELLED);
         flight.setReviewedAt(Instant.now());
         flight.setReviewedBy(actor.getId());
-        flight.setReviewNote(note != null ? "[Thu hồi phép bay] " + note : "[Thu hồi phép bay] ADMIN thu hồi phép bay khẩn cấp");
+        flight.setReviewNote("[Thu hồi phép bay] " + note);
         flight.recordActor(actor.getId());
         log(actor, "FLIGHT_REVOKE", id.toString());
         integration.publish(flight, "flightplan.cancelled");
@@ -514,7 +522,7 @@ public class UtmService {
     }
 
     public FlightPlan restoreFlight(UUID id, UserAccount actor) {
-        auth.requireStaff(actor);
+        auth.requireAdmin(actor);
         FlightPlan flight = flight(id, actor); live(flight.getDrone()); live(flight.getOperator());
         flight.restore(actor.getId()); log(actor, "FLIGHT_RESTORE", id.toString());
         return flight;

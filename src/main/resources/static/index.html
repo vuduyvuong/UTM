@@ -88,7 +88,7 @@
       <button class="nav-item" data-tab="crew" data-business-operator hidden>👥 Nhân sự Crew</button>
       <button class="nav-item" data-tab="flights">↗ Kế hoạch bay</button>
       <button class="nav-item" data-tab="geozones">⛔ Vùng cấm bay</button>
-      <button class="nav-item" data-tab="safety" data-staff hidden>⚙ Ngưỡng an toàn</button>
+      <button class="nav-item" data-tab="safety">⚙ Ngưỡng an toàn</button>
       <button class="nav-item" data-tab="monitoring">📡 Giám sát bay</button>
       <button class="nav-item" data-tab="users" data-staff hidden>♙ Người dùng</button>
       <button class="nav-item" data-tab="roles" data-admin hidden>◇ Vai trò</button>
@@ -334,7 +334,7 @@
         <select id="zoneCategoryFilter" aria-label="Lọc tính chất vùng" hidden><option value="">Tất cả tính chất</option><option value="STATIC">STATIC · Tĩnh</option><option value="DYNAMIC">DYNAMIC · Động</option></select>
         <select id="logActionFilter" aria-label="Lọc loại hành động nhật ký" hidden><option value="">Tất cả hành động</option><option value="FLIGHT_SUBMIT">FLIGHT_SUBMIT · Nộp kế hoạch</option><option value="FLIGHT_STATUS">FLIGHT_STATUS · Đổi trạng thái bay</option><option value="FLIGHT_REVOKE">FLIGHT_REVOKE · Thu hồi phép bay</option><option value="GEOZONE_SAVE">GEOZONE_SAVE · Lưu không phận</option><option value="GEOZONE_DELETE">GEOZONE_DELETE · Xóa không phận</option><option value="SAFETY_CONFIG_SAVE">SAFETY_CONFIG_SAVE · Lưu ngưỡng an toàn</option><option value="DRONE_SAVE">DRONE_SAVE · Lưu UAV</option><option value="CREW_CREATE">CREW_CREATE · Thêm Crew</option><option value="USER_LOCK">USER_LOCK · Khóa tài khoản</option></select>
         <select id="lockedFilter" aria-label="Lọc khóa tài khoản" hidden><option value="">Tất cả tài khoản</option><option value="true">Đang khóa</option><option value="false">Không khóa</option></select>
-        <select id="flightFilter" aria-label="Lọc kế hoạch bay" hidden><option value="">Tất cả kế hoạch</option><option value="PENDING">Chờ duyệt</option><option value="APPROVED">Đã duyệt</option><option value="ACTIVE">Đang bay</option><option value="COMPLETED">Hoàn thành</option><option value="REJECTED">Bị từ chối</option><option value="CANCELLED">Đã hủy</option><option value="approved">Đã duyệt / Đang bay</option></select>
+        <select id="flightFilter" aria-label="Lọc kế hoạch bay" hidden><option value="">Tất cả kế hoạch</option><option value="PENDING,APPROVED">Chờ / Đã duyệt</option><option value="ACTIVE,COMPLETED">Đang bay / Đã hoàn thành</option><option value="REJECTED,CANCELLED">Bị từ chối / Đã hủy</option></select>
         <select id="integrationFilter" aria-label="Lọc trạng thái chuyển dữ liệu" hidden><option value="">Tất cả bản tin</option><option value="PENDING">Đang chờ</option><option value="MOCK_DELIVERED">Mock đã nhận</option><option value="DELIVERED">Đã chuyển thành công</option><option value="SUPERSEDED">Đã có bản tin mới hơn</option><option value="FAILED">Lỗi chuyển dữ liệu</option></select>
         <select id="sortFilter" aria-label="Sắp xếp"><option value="created_at,desc">Mới tạo trước</option><option value="created_at,asc">Cũ tạo trước</option></select>
         <select id="sizeFilter" aria-label="Số bản ghi mỗi trang"><option value="10">10 bản ghi</option><option value="25">25 bản ghi</option><option value="50">50 bản ghi</option><option value="100">100 bản ghi</option></select>

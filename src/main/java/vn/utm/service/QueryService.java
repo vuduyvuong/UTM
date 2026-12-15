@@ -107,9 +107,16 @@ public class QueryService {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("operator").get("id"), operatorId));
         }
         if (approvedOrActive) spec = spec.and((root, query, cb) -> root.get("status").in(FlightStatus.APPROVED, FlightStatus.ACTIVE));
-        if (params.containsKey("status")) {
-            FlightStatus status = FlightStatus.valueOf(params.get("status"));
-            spec = spec.and((root, query, cb) -> cb.equal(root.get("status"), status));
+        String rawStatus = params.get("status");
+        if (rawStatus != null && !rawStatus.isBlank()) {
+            List<FlightStatus> statuses = Arrays.stream(rawStatus.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .map(FlightStatus::valueOf)
+                    .toList();
+            if (!statuses.isEmpty()) {
+                spec = spec.and((root, query, cb) -> root.get("status").in(statuses));
+            }
         }
         String keyword = params.get("keyword");
         if (keyword != null && !keyword.isBlank()) {

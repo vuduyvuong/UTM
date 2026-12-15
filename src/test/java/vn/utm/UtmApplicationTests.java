@@ -254,7 +254,7 @@ class UtmApplicationTests {
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
         MockHttpSession manager = staff("MANAGER");
         mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"status\":\"COMPLETED\"}")).andExpect(status().isBadRequest());
+                .content("{\"status\":\"COMPLETED\"}")).andExpect(status().isForbidden());
         mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
         mvc.perform(put("/api/flights/{id}/status", id).session(staff("ADMIN")).contentType(MediaType.APPLICATION_JSON)
@@ -316,16 +316,20 @@ class UtmApplicationTests {
         mvc.perform(get("/api/drones/not-a-uuid").session(account.session)).andExpect(status().isBadRequest());
     }
 
-    @Test void managerCanRunApprovedPlanToCompletionAndRestore() throws Exception {
+    @Test void adminAndOperatorCanRunApprovedPlanToCompletionAndManagerIsReadOnly() throws Exception {
         Account account = register();
         String id = submit(account, plan(createDrone(account)));
         MockHttpSession manager = staff("MANAGER");
+        MockHttpSession admin = staff("ADMIN");
         mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
-        mvc.perform(put("/api/flights/{id}/status", id).session(staff("ADMIN")).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/status", id).session(admin).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk());
         for (String next : List.of("ACTIVE", "COMPLETED")) {
             mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
+                    .content(mapper.writeValueAsString(Map.of("status", next))))
+                    .andExpect(status().isForbidden());
+            mvc.perform(put("/api/flights/{id}/status", id).session(account.session).contentType(MediaType.APPLICATION_JSON)
                     .content(mapper.writeValueAsString(Map.of("status", next))))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value(next));
         }
@@ -333,8 +337,32 @@ class UtmApplicationTests {
         FlightPlan deleted = flights.findById(UUID.fromString(id)).orElseThrow();
         deleted.softDelete(UUID.fromString(account.id)); flights.saveAndFlush(deleted);
         mvc.perform(put("/api/flights/{id}/restore", id).session(account.session)).andExpect(status().isForbidden());
-        mvc.perform(put("/api/flights/{id}/restore", id).session(manager)).andExpect(status().isOk())
+        mvc.perform(put("/api/flights/{id}/restore", id).session(manager)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/flights/{id}/restore", id).session(admin)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.isActive").value(true)).andExpect(jsonPath("$.status").value("COMPLETED"));
+
+        // Admin REJECTED and revoke require non-blank reviewNote
+        String id2 = submit(account, plan(createDrone(account)));
+        mvc.perform(put("/api/flights/{id}/status", id2).session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"REJECTED\",\"reviewNote\":\"  \"}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/flights/{id}/status", id2).session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"REJECTED\",\"reviewNote\":\"Vi phạm vùng cấm\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REJECTED"));
+        String id3 = submit(account, plan(createDrone(account)));
+        mvc.perform(put("/api/flights/{id}/status", id3).session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk());
+        mvc.perform(put("/api/flights/{id}/revoke", id3).session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reviewNote\":\"\"}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/flights/{id}/revoke", id3).session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reviewNote\":\"Thời tiết xấu\"}")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+
+        // Multi-status filter groups
+        mvc.perform(get("/api/flights?status=PENDING,APPROVED").session(admin)).andExpect(status().isOk());
+        mvc.perform(get("/api/flights?status=ACTIVE,COMPLETED").session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isNotEmpty());
+        mvc.perform(get("/api/flights?status=REJECTED,CANCELLED").session(admin)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").isNotEmpty());
     }
 
     @Test void adminCanCreateUserUpdateDroneWithoutChangingOwnerAndRejectDuplicate() throws Exception {
