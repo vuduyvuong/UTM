@@ -1,0 +1,1561 @@
+import * as React from 'react'
+import {
+  ArrowLeftRight,
+  Ban,
+  Check,
+  Download,
+  FileDown,
+  Map as MapIcon,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Square,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react'
+import {
+  allPages,
+  api,
+  DELIVERY_STATUS_LABELS,
+  downloadFile,
+  DRONE_TYPE_LABELS,
+  FLIGHT_STATUS_LABELS,
+  formatLocalDateTime,
+  formatTime,
+  parseLocalUtcIso,
+  prettyJson,
+  TARGET_LABELS,
+  triggerBlobDownload,
+} from '@/lib/api'
+import type {
+  CrewMember,
+  Drone,
+  FlightPlan,
+  IntegrationDelivery,
+  PageResponse,
+  UserAccount,
+  Waypoint,
+} from '@/types/utm'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { Textarea } from '@/components/ui/textarea'
+import { toast } from '@/components/ui/toast'
+import { ConfirmDialog } from '@/components/common/ConfirmDialog'
+import { DataPagination } from '@/components/common/DataPagination'
+import { EmptyState } from '@/components/common/EmptyState'
+import { FilterPopover } from '@/components/common/FilterPopover'
+import { IconAction } from '@/components/common/IconAction'
+import { StatusBadge } from '@/components/common/StatusBadge'
+
+interface FlightsPageProps {
+  me: UserAccount
+  onDataChanged?: () => void
+}
+
+interface WaypointDraft {
+  latitude: string
+  longitude: string
+  altitude: string
+  time: string
+}
+
+const emptyWaypoint = (): WaypointDraft => ({
+  latitude: '',
+  longitude: '',
+  altitude: '',
+  time: '',
+})
+
+export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
+  const isAdmin = me.role === 'ADMIN'
+  const isManager = me.role === 'MANAGER'
+  const isStaff = isAdmin || isManager
+  const isOperator = me.role === 'OPERATOR'
+  const isBusinessOperator = isOperator && me.accountType === 'BUSINESS'
+
+  const [rows, setRows] = React.useState<FlightPlan[]>([])
+  const [page, setPage] = React.useState(0)
+  const [size, setSize] = React.useState('10')
+  const [sort, setSort] = React.useState('created_at,desc')
+  const [isActive, setIsActive] = React.useState('true')
+  const [statusFilter, setStatusFilter] = React.useState(isAdmin ? 'PENDING,APPROVED' : 'ALL')
+  const [keyword, setKeyword] = React.useState('')
+  const [searchTerm, setSearchTerm] = React.useState('')
+  const [totalPages, setTotalPages] = React.useState(0)
+  const [totalElements, setTotalElements] = React.useState(0)
+  const [loading, setLoading] = React.useState(true)
+
+  // Live Khối 2 status for ACTIVE flights
+  const [pausedFlights, setPausedFlights] = React.useState<Set<string>>(() => new Set())
+  const [completedFlights, setCompletedFlights] = React.useState<Set<string>>(() => new Set())
+
+  // Choices for Operator submission
+  const [myDrones, setMyDrones] = React.useState<Drone[]>([])
+  const [myCrew, setMyCrew] = React.useState<CrewMember[]>([])
+
+  // Create Flight Dialog
+  const [createOpen, setCreateOpen] = React.useState(false)
+  const [selectedDroneIds, setSelectedDroneIds] = React.useState<string[]>([])
+  const [departureName, setDepartureName] = React.useState('')
+  const [destinationName, setDestinationName] = React.useState('')
+  const [startTime, setStartTime] = React.useState('')
+  const [endTime, setEndTime] = React.useState('')
+  const [crewMemberId, setCrewMemberId] = React.useState('')
+  const [certificateCode, setCertificateCode] = React.useState('')
+  const [waypoints, setWaypoints] = React.useState<WaypointDraft[]>([emptyWaypoint(), emptyWaypoint()])
+  const [formError, setFormError] = React.useState('')
+  const [submitting, setSubmitting] = React.useState(false)
+
+  // Review Dialog
+  const [reviewTarget, setReviewTarget] = React.useState<{
+    row: FlightPlan
+    status: 'APPROVED' | 'REJECTED' | 'REVOKE'
+  } | null>(null)
+  const [reviewNote, setReviewNote] = React.useState('')
+  const [reviewSubmitting, setReviewSubmitting] = React.useState(false)
+
+  // Delivery Dialog
+  const [deliveryRows, setDeliveryRows] = React.useState<IntegrationDelivery[] | null>(null)
+
+  // Tracker Dialog
+  const [trackerInfo, setTrackerInfo] = React.useState<{ title: string; url: string } | null>(null)
+  const [trackerFullscreen, setTrackerFullscreen] = React.useState(false)
+
+  // Trajectory preview Dialog
+  const [routeDetailRow, setRouteDetailRow] = React.useState<FlightPlan | null>(null)
+
+  // Confirm Dialog
+  const [confirmState, setConfirmState] = React.useState<{
+    open: boolean
+    title: string
+    description: string
+    destructive?: boolean
+    action: () => Promise<void>
+  }>({ open: false, title: '', description: '', action: async () => {} })
+
+  const loadChoices = React.useCallback(async () => {
+    if (!isOperator) return
+    try {
+      const drones = await allPages<Drone>(`/drones/owner/${me.id}`)
+      setMyDrones(drones)
+      if (drones.length === 1) {
+        setSelectedDroneIds([drones[0].id])
+      }
+      if (isBusinessOperator) {
+        const crewList = await allPages<CrewMember>('/crew')
+        setMyCrew(crewList)
+      }
+    } catch {
+      // ignore
+    }
+  }, [isOperator, isBusinessOperator, me.id])
+
+  const load = React.useCallback(async () => {
+    setLoading(true)
+    try {
+      const params = new URLSearchParams({ page: String(page), size, sort, isActive })
+      if (searchTerm.trim()) params.set('keyword', searchTerm.trim())
+      if (statusFilter !== 'ALL') params.set('status', statusFilter)
+      const res = await api<PageResponse<FlightPlan>>(`/flights?${params}`)
+      setRows(res.content)
+      setTotalPages(res.totalPages)
+      setTotalElements(res.totalElements)
+    } catch (err) {
+      toast.add({
+        title: 'Không tải được danh sách kế hoạch bay',
+        description: err instanceof Error ? err.message : undefined,
+        type: 'error',
+      })
+    } finally {
+      setLoading(false)
+    }
+  }, [page, size, sort, isActive, statusFilter, searchTerm])
+
+  React.useEffect(() => {
+    void loadChoices()
+  }, [loadChoices])
+
+  React.useEffect(() => {
+    void load()
+  }, [load])
+
+  // Poll Khối 2 (:8001) when any row is ACTIVE
+  React.useEffect(() => {
+    const activeRows = rows.filter((r) => r.status === 'ACTIVE')
+    if (activeRows.length === 0) {
+      setPausedFlights(new Set())
+      setCompletedFlights(new Set())
+      return
+    }
+    let cancelled = false
+    async function poll() {
+      try {
+        const res = await fetch('http://127.0.0.1:8001/api/state')
+        if (!res.ok || cancelled) return
+        const data = await res.json()
+        const liveUavs = Object.values(data?.live_uavs || {}) as Array<{
+          flightPlanId?: string
+          uav_id?: string
+          status?: { flight_mode?: string; mission_completed?: boolean }
+          mission_completed?: boolean
+        }>
+        const nextPaused = new Set<string>()
+        const nextCompleted = new Set<string>()
+        for (const row of activeRows) {
+          const pkt =
+            liveUavs.find((u) => u.flightPlanId === row.id) ||
+            liveUavs.find((u) => !u.flightPlanId && u.uav_id === row.drone?.serialNumber)
+          if (!pkt) continue
+          if (pkt.status?.flight_mode === 'AUTO.LOITER') nextPaused.add(row.id)
+          if (pkt.status?.mission_completed || pkt.mission_completed) nextCompleted.add(row.id)
+        }
+        if (!cancelled) {
+          setPausedFlights(nextPaused)
+          setCompletedFlights(nextCompleted)
+        }
+      } catch {
+        // Khối 2 offline
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 2000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [rows])
+
+  function syncEndpointTimes(nextStart: string, nextEnd: string, list: WaypointDraft[]) {
+    if (list.length < 2) return list
+    const copy = [...list]
+    if (nextStart) copy[0] = { ...copy[0], time: nextStart }
+    if (nextEnd) copy[copy.length - 1] = { ...copy[copy.length - 1], time: nextEnd }
+    return copy
+  }
+
+  function fillSampleRoute() {
+    setFormError('')
+    if (myDrones.length > 0 && selectedDroneIds.length === 0) {
+      setSelectedDroneIds([myDrones[0].id])
+    }
+    const now = Date.now()
+    const s = formatLocalDateTime(new Date(now + 5 * 60 * 1000))
+    const m = formatLocalDateTime(new Date(now + 12 * 60 * 1000))
+    const e = formatLocalDateTime(new Date(now + 20 * 60 * 1000))
+    setDepartureName('Vertiport Cầu Rồng (Mặt đất), Đà Nẵng')
+    setDestinationName('Công viên Bờ Đông (Mặt đất), Đà Nẵng')
+    setStartTime(s)
+    setEndTime(e)
+    setWaypoints([
+      { latitude: '16.0612', longitude: '108.2245', altitude: '78', time: s },
+      { latitude: '16.0612', longitude: '108.2253', altitude: '82', time: m },
+      { latitude: '16.0646', longitude: '108.2278', altitude: '84', time: e },
+    ])
+    toast.add({ title: 'Đã điền lộ trình mẫu Đà Nẵng.', type: 'info' })
+  }
+
+  async function handleSubmitFlight(e: React.FormEvent) {
+    e.preventDefault()
+    setFormError('')
+
+    if (selectedDroneIds.length === 0) {
+      setFormError(
+        myDrones.length
+          ? 'Vui lòng chọn ít nhất một UAV tham gia.'
+          : 'Tài khoản chưa có UAV nào. Hãy khai báo UAV ở mục Phương tiện trước.',
+      )
+      return
+    }
+    if (selectedDroneIds.length > 50) {
+      setFormError('Mỗi đợt gửi có tối đa 50 UAV.')
+      return
+    }
+    if (!departureName.trim()) {
+      setFormError('Vui lòng nhập Điểm đi.')
+      return
+    }
+    if (!destinationName.trim()) {
+      setFormError('Vui lòng nhập Điểm đến.')
+      return
+    }
+
+    const startUtc = parseLocalUtcIso(startTime)
+    const endUtc = parseLocalUtcIso(endTime)
+    if (!startUtc || !endUtc) {
+      setFormError('Vui lòng chọn giờ Cất cánh và Hạ cánh dự kiến (UTC+7).')
+      return
+    }
+    const startMs = Date.parse(startUtc)
+    const endMs = Date.parse(endUtc)
+    if (startMs <= Date.now()) {
+      setFormError('Giờ cất cánh dự kiến phải lớn hơn thời điểm hiện tại.')
+      return
+    }
+    if (endMs <= startMs) {
+      setFormError('Giờ hạ cánh phải sau giờ cất cánh.')
+      return
+    }
+    if (waypoints.length < 2) {
+      setFormError('Cần ít nhất 2 waypoint (điểm đi và điểm đến).')
+      return
+    }
+
+    const parsed: Array<Waypoint & { _ms: number }> = []
+    for (let i = 0; i < waypoints.length; i++) {
+      const wp = waypoints[i]
+      const lat = Number(String(wp.latitude).trim().replace(',', '.'))
+      const lng = Number(String(wp.longitude).trim().replace(',', '.'))
+      const alt = Number(String(wp.altitude).trim().replace(',', '.'))
+      if (!wp.latitude.trim() || !Number.isFinite(lat) || Math.abs(lat) > 90) {
+        setFormError(`Waypoint ${i + 1}: Vĩ độ không hợp lệ (-90 đến 90).`)
+        return
+      }
+      if (!wp.longitude.trim() || !Number.isFinite(lng) || Math.abs(lng) > 180) {
+        setFormError(`Waypoint ${i + 1}: Kinh độ không hợp lệ (-180 đến 180).`)
+        return
+      }
+      if (!wp.altitude.trim() || !Number.isFinite(alt) || alt < 0 || alt > 120) {
+        setFormError(`Waypoint ${i + 1}: Độ cao mô phỏng phải từ 0 đến 120 m AGL.`)
+        return
+      }
+      let tStr = wp.time
+      if (!tStr) {
+        if (i === 0) tStr = startTime
+        else if (i === waypoints.length - 1) tStr = endTime
+        else {
+          const interpMs = startMs + ((endMs - startMs) * i) / (waypoints.length - 1)
+          tStr = formatLocalDateTime(new Date(interpMs))
+        }
+      }
+      const timeIso = parseLocalUtcIso(tStr)
+      if (!timeIso) {
+        setFormError(`Waypoint ${i + 1}: Thời gian không hợp lệ.`)
+        return
+      }
+      const ms = Date.parse(timeIso)
+      if (ms < startMs || ms > endMs) {
+        setFormError(`Waypoint ${i + 1}: Thời gian phải nằm trong khoảng cất/hạ cánh.`)
+        return
+      }
+      if (i > 0 && ms <= parsed[i - 1]._ms) {
+        setFormError(`Waypoint ${i + 1}: Thời gian phải lớn hơn Waypoint ${i}.`)
+        return
+      }
+      parsed.push({ latitude: lat, longitude: lng, altitude: alt, time: timeIso, _ms: ms })
+    }
+
+    if (parsed[0]._ms !== startMs || parsed[parsed.length - 1]._ms !== endMs) {
+      setFormError('Thời gian waypoint đầu/cuối phải khớp với giờ cất/hạ cánh.')
+      return
+    }
+
+    const cleanPoints: Waypoint[] = parsed.map(({ latitude, longitude, altitude, time }) => ({
+      latitude,
+      longitude,
+      altitude,
+      time,
+    }))
+
+    setSubmitting(true)
+    try {
+      const payload: Record<string, unknown> = {
+        droneIds: selectedDroneIds,
+        departureName: departureName.trim(),
+        destinationName: destinationName.trim(),
+        startTime: startUtc,
+        endTime: endUtc,
+        trajectoryJson: JSON.stringify(cleanPoints),
+      }
+      if (crewMemberId) payload.crewMemberId = crewMemberId
+      if (certificateCode.trim()) payload.certificateCode = certificateCode.trim()
+
+      const created = await api<FlightPlan[]>('/flights/batch', 'POST', payload)
+      setCreateOpen(false)
+      setDepartureName('')
+      setDestinationName('')
+      setStartTime('')
+      setEndTime('')
+      setCrewMemberId('')
+      setCertificateCode('')
+      setWaypoints([emptyWaypoint(), emptyWaypoint()])
+      setPage(0)
+      setStatusFilter('PENDING,APPROVED')
+      toast.add({
+        title: `Đã gửi ${created.length} kế hoạch chờ duyệt.`,
+        type: 'success',
+      })
+      await load()
+      onDataChanged?.()
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Gửi kế hoạch thất bại.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function handleTogglePause(row: FlightPlan) {
+    const wasPaused = pausedFlights.has(row.id)
+    const commandType = wasPaused ? 'RESUME_MISSION' : 'HOLD_POSITION'
+    try {
+      const resp = await fetch('http://127.0.0.1:8001/api/commands', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uav_id: row.drone?.serialNumber || 'uav-1',
+          command_type: commandType,
+          parameters: { flight_plan_id: row.id },
+        }),
+      })
+      if (!resp.ok) throw new Error(`Không gửi được lệnh ${commandType} tới mô phỏng Khối 2 (:8001).`)
+      setPausedFlights((prev) => {
+        const next = new Set(prev)
+        if (wasPaused) next.delete(row.id)
+        else next.add(row.id)
+        return next
+      })
+      toast.add({
+        title: wasPaused ? 'Đã tiếp tục bay (Resume).' : 'Đã tạm dừng UAV tại chỗ (Pause).',
+        type: 'success',
+      })
+    } catch (err) {
+      toast.add({
+        title: 'Lỗi điều khiển mô phỏng',
+        description: err instanceof Error ? err.message : undefined,
+        type: 'error',
+      })
+    }
+  }
+
+  async function handleStatusChange(row: FlightPlan, nextStatus: 'ACTIVE' | 'COMPLETED') {
+    try {
+      await api(`/flights/${row.id}/status`, 'PUT', { status: nextStatus })
+      if (nextStatus === 'ACTIVE') {
+        let wp: Waypoint[] = []
+        try {
+          wp = JSON.parse(row.trajectoryJson || '[]')
+        } catch {
+          // ignore
+        }
+        void fetch('http://127.0.0.1:8001/api/integration/flight-plans', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            eventType: 'flightplan.accepted',
+            flightPlan: {
+              flightId: row.id,
+              serialNumber: row.drone?.serialNumber,
+              status: 'ACTIVE',
+              waypoints: wp,
+              performanceProfile: { maxSpeedMps: row.drone?.maxSpeed || 14 },
+            },
+          }),
+        }).catch(() => {})
+      }
+      toast.add({ title: 'Đã cập nhật trạng thái chuyến bay.', type: 'success' })
+      await load()
+      onDataChanged?.()
+    } catch (err) {
+      toast.add({
+        title: 'Cập nhật thất bại',
+        description: err instanceof Error ? err.message : undefined,
+        type: 'error',
+      })
+    }
+  }
+
+  async function handleReviewSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!reviewTarget) return
+    const note = reviewNote.trim()
+    if ((reviewTarget.status === 'REJECTED' || reviewTarget.status === 'REVOKE') && !note) {
+      toast.add({
+        title:
+          reviewTarget.status === 'REVOKE'
+            ? 'Vui lòng nhập lý do khi thu hồi phép bay.'
+            : 'Vui lòng nhập lý do khi từ chối kế hoạch bay.',
+        type: 'error',
+      })
+      return
+    }
+    setReviewSubmitting(true)
+    try {
+      if (reviewTarget.status === 'REVOKE') {
+        await api(`/flights/${reviewTarget.row.id}/revoke`, 'PUT', { reviewNote: note })
+      } else {
+        await api(`/flights/${reviewTarget.row.id}/status`, 'PUT', {
+          status: reviewTarget.status,
+          reviewNote: note,
+        })
+      }
+      toast.add({
+        title:
+          reviewTarget.status === 'REVOKE'
+            ? 'Đã thu hồi phép bay.'
+            : reviewTarget.status === 'APPROVED'
+              ? 'Đã duyệt kế hoạch bay.'
+              : 'Đã từ chối kế hoạch bay.',
+        type: 'success',
+      })
+      setReviewTarget(null)
+      setReviewNote('')
+      await load()
+      onDataChanged?.()
+    } catch (err) {
+      toast.add({
+        title: 'Xét duyệt thất bại',
+        description: err instanceof Error ? err.message : undefined,
+        type: 'error',
+      })
+    } finally {
+      setReviewSubmitting(false)
+    }
+  }
+
+  async function openDeliveryDetails(row: FlightPlan) {
+    try {
+      const list = await api<IntegrationDelivery[]>(`/flights/${row.id}/integration`)
+      setDeliveryRows(list)
+    } catch (err) {
+      toast.add({
+        title: 'Không tải được dữ liệu tích hợp',
+        description: err instanceof Error ? err.message : undefined,
+        type: 'error',
+      })
+    }
+  }
+
+  async function downloadAcceptedPlan(row: FlightPlan) {
+    try {
+      const plan = await api<unknown>(`/flights/${row.id}/accepted-plan`)
+      triggerBlobDownload(
+        new Blob([JSON.stringify(plan, null, 2)], { type: 'application/json;charset=utf-8' }),
+        `flightplan-accepted-${row.id}.json`,
+      )
+    } catch (err) {
+      toast.add({
+        title: 'Không tải được lộ trình đã duyệt',
+        description: err instanceof Error ? err.message : undefined,
+        type: 'error',
+      })
+    }
+  }
+
+  function openTracker(row: FlightPlan) {
+    const opParam = me.id ? `&operatorId=${encodeURIComponent(me.id)}` : ''
+    const url = `http://localhost:3000/?mode=user&planId=${encodeURIComponent(row.id)}${opParam}&embed=1`
+    setTrackerFullscreen(false)
+    setTrackerInfo({
+      title: `Theo dõi lộ trình · ${row.drone.serialNumber} (${row.departureName || ''} → ${row.destinationName || ''})`,
+      url,
+    })
+  }
+
+  function parsePoints(row: FlightPlan): Waypoint[] {
+    try {
+      const arr = JSON.parse(row.trajectoryJson || '[]')
+      return Array.isArray(arr) ? arr : []
+    } catch {
+      return []
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <CardTitle className="text-base">Danh sách kế hoạch bay 4D</CardTitle>
+        <div className="flex items-center gap-1.5">
+          <IconAction
+            label="Xuất báo cáo lịch sử bay (CSV)"
+            variant="outline"
+            onClick={() =>
+              void downloadFile(
+                '/api/flights/export.csv',
+                'utm-flight-history.csv',
+                'Không xuất được báo cáo CSV',
+              ).catch((err) =>
+                toast.add({
+                  title: err instanceof Error ? err.message : 'Lỗi xuất CSV',
+                  type: 'error',
+                }),
+              )
+            }
+          >
+            <Download />
+          </IconAction>
+          <IconAction
+            label="Làm mới"
+            variant="outline"
+            onClick={() => {
+              void loadChoices()
+              void load()
+            }}
+          >
+            <RefreshCw />
+          </IconAction>
+          {isOperator && (
+            <IconAction
+              label="Nộp kế hoạch bay mới"
+              variant="default"
+              onClick={() => {
+                setFormError('')
+                setCreateOpen(true)
+              }}
+            >
+              <Plus />
+            </IconAction>
+          )}
+        </div>
+      </CardHeader>
+
+      <CardContent className="flex flex-col gap-4">
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              className="pl-8"
+              placeholder="Tìm số sê-ri UAV, điểm đi/đến hoặc Operator..."
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setPage(0)
+                  setSearchTerm(keyword)
+                }
+              }}
+            />
+          </div>
+
+          <Select
+            value={statusFilter}
+            onValueChange={(v) => {
+              if (v) {
+                setStatusFilter(v)
+                setPage(0)
+              }
+            }}
+          >
+            <SelectTrigger className="w-48">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="ALL">Tất cả kế hoạch</SelectItem>
+                <SelectItem value="PENDING,APPROVED">Chờ / Đã duyệt</SelectItem>
+                <SelectItem value="ACTIVE,COMPLETED">Đang bay / Hoàn thành</SelectItem>
+                <SelectItem value="REJECTED,CANCELLED">Từ chối / Đã hủy</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <FilterPopover
+            activeCount={(isActive !== 'true' ? 1 : 0) + (sort !== 'created_at,desc' ? 1 : 0) + (size !== '10' ? 1 : 0)}
+            onReset={() => {
+              setIsActive('true')
+              setSort('created_at,desc')
+              setSize('10')
+              setPage(0)
+            }}
+          >
+            <Field>
+              <FieldLabel className="text-xs">Hiệu lực bản ghi</FieldLabel>
+              <Select
+                value={isActive}
+                onValueChange={(v) => {
+                  if (v) {
+                    setIsActive(v)
+                    setPage(0)
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="true">Đang hiệu lực</SelectItem>
+                    <SelectItem value="false">Đã xóa mềm</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel className="text-xs">Sắp xếp</FieldLabel>
+              <Select
+                value={sort}
+                onValueChange={(v) => {
+                  if (v) {
+                    setSort(v)
+                    setPage(0)
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
+                    <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel className="text-xs">Số dòng mỗi trang</FieldLabel>
+              <Select
+                value={size}
+                onValueChange={(v) => {
+                  if (v) {
+                    setSize(v)
+                    setPage(0)
+                  }
+                }}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="10">10 dòng</SelectItem>
+                    <SelectItem value="25">25 dòng</SelectItem>
+                    <SelectItem value="50">50 dòng</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+          </FilterPopover>
+
+          <IconAction
+            label="Tìm kiếm"
+            variant="secondary"
+            onClick={() => {
+              setPage(0)
+              setSearchTerm(keyword)
+            }}
+          >
+            <Search />
+          </IconAction>
+        </div>
+
+        {/* Table */}
+        <div className="overflow-x-auto rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Phương tiện / Người vận hành</TableHead>
+                <TableHead>Lộ trình / Thời gian</TableHead>
+                <TableHead>Trạng thái / Kết quả duyệt</TableHead>
+                <TableHead className="text-right">Thao tác</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {loading ? (
+                Array.from({ length: 4 }).map((_, i) => (
+                  <TableRow key={i}>
+                    <TableCell colSpan={4}>
+                      <Skeleton className="h-12 w-full" />
+                    </TableCell>
+                  </TableRow>
+                ))
+              ) : rows.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={4}>
+                    <EmptyState
+                      title="Chưa có kế hoạch bay phù hợp"
+                      description="Nộp kế hoạch bay 4D mới hoặc thay đổi bộ lọc trạng thái."
+                      actionLabel={isOperator ? 'Nộp kế hoạch bay' : undefined}
+                      onAction={
+                        isOperator
+                          ? () => {
+                              setFormError('')
+                              setCreateOpen(true)
+                            }
+                          : undefined
+                      }
+                    />
+                  </TableCell>
+                </TableRow>
+              ) : (
+                rows.map((row) => {
+                  const active = row.isActive && !row.deletedAt
+                  const isOwner = isOperator && row.operator?.id === me.id
+                  const isPaused = pausedFlights.has(row.id)
+                  const isCompleted = completedFlights.has(row.id)
+                  const canCancel = new Date(row.startTime) > new Date()
+
+                  return (
+                    <TableRow key={row.id}>
+                      <TableCell>
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-medium">{row.drone?.serialNumber}</span>
+                          <span className="text-xs text-muted-foreground">
+                            {row.operator?.companyName || row.operator?.fullName}
+                          </span>
+                          {(row.crewMemberName || row.assignedCertificateCode) && (
+                            <span className="text-xs text-muted-foreground">
+                              Phi công: {row.crewMemberName || '—'}
+                              {row.assignedCertificateCode ? ` · ${row.assignedCertificateCode}` : ''}
+                            </span>
+                          )}
+                          {row.submissionId && (
+                            <span className="text-xs text-muted-foreground">
+                              Đợt {row.submissionId} · {row.uavCount} UAV
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-col gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setRouteDetailRow(row)}
+                            className="cursor-pointer text-left font-medium hover:text-primary hover:underline"
+                          >
+                            {row.departureName || 'Điểm đi'} → {row.destinationName || 'Điểm đến'}
+                          </button>
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            Cất cánh: {formatTime(row.startTime)}
+                          </span>
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            Hạ cánh: {formatTime(row.endTime)}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-col gap-1">
+                          <StatusBadge
+                            status={row.status}
+                            label={FLIGHT_STATUS_LABELS[row.status] || row.status}
+                            className="w-fit"
+                          />
+                          {row.reviewedAt && (
+                            <span className="text-xs text-muted-foreground">
+                              Duyệt: {formatTime(row.reviewedAt)}
+                              {row.reviewedBy ? ` · ${row.reviewedBy}` : ''}
+                            </span>
+                          )}
+                          {row.reviewNote && (
+                            <span className="text-xs text-muted-foreground">{row.reviewNote}</span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center justify-end gap-1">
+                          {/* Primary icon actions */}
+                          {active && isAdmin && row.status === 'PENDING' && (
+                            <>
+                              <IconAction
+                                label="Duyệt kế hoạch"
+                                onClick={() => {
+                                  setReviewNote('')
+                                  setReviewTarget({ row, status: 'APPROVED' })
+                                }}
+                              >
+                                <Check />
+                              </IconAction>
+                              <IconAction
+                                label="Từ chối kế hoạch"
+                                onClick={() => {
+                                  setReviewNote('')
+                                  setReviewTarget({ row, status: 'REJECTED' })
+                                }}
+                              >
+                                <X />
+                              </IconAction>
+                            </>
+                          )}
+                          {active && isAdmin && ['APPROVED', 'ACTIVE'].includes(row.status) && (
+                            <IconAction
+                              label="Thu hồi phép bay"
+                              onClick={() => {
+                                setReviewNote('')
+                                setReviewTarget({ row, status: 'REVOKE' })
+                              }}
+                            >
+                              <Ban />
+                            </IconAction>
+                          )}
+
+                          {active && isOwner && row.status === 'APPROVED' && (
+                            <>
+                              <IconAction
+                                label="Bắt đầu bay"
+                                onClick={() => void handleStatusChange(row, 'ACTIVE')}
+                              >
+                                <Play />
+                              </IconAction>
+                              {canCancel && (
+                                <IconAction
+                                  label="Hủy kế hoạch"
+                                  onClick={() =>
+                                    setConfirmState({
+                                      open: true,
+                                      title: 'Hủy kế hoạch bay',
+                                      description: `Xác nhận hủy kế hoạch của UAV ${row.drone?.serialNumber}?`,
+                                      destructive: true,
+                                      action: async () => {
+                                        await api(`/flights/${row.id}/cancel`, 'PUT')
+                                        toast.add({ title: 'Đã hủy kế hoạch bay.', type: 'success' })
+                                        await load()
+                                        onDataChanged?.()
+                                      },
+                                    })
+                                  }
+                                >
+                                  <XCircle />
+                                </IconAction>
+                              )}
+                            </>
+                          )}
+
+                          {active && isOwner && row.status === 'ACTIVE' && (
+                            <>
+                              <IconAction
+                                label={isPaused ? 'Tiếp tục bay (Resume)' : 'Tạm dừng (Pause)'}
+                                onClick={() => void handleTogglePause(row)}
+                              >
+                                {isPaused ? <Play /> : <Pause />}
+                              </IconAction>
+                              <IconAction
+                                label={
+                                  isCompleted
+                                    ? 'Kết thúc chuyến bay'
+                                    : 'Chỉ kết thúc được khi UAV đã hoàn thành bay'
+                                }
+                                disabled={!isCompleted}
+                                onClick={() => void handleStatusChange(row, 'COMPLETED')}
+                              >
+                                <Square />
+                              </IconAction>
+                              <IconAction label="Xem lộ trình bay" onClick={() => openTracker(row)}>
+                                <MapIcon />
+                              </IconAction>
+                            </>
+                          )}
+
+                          {active && isOwner && row.status === 'COMPLETED' && (
+                            <IconAction label="Xem lộ trình bay" onClick={() => openTracker(row)}>
+                              <MapIcon />
+                            </IconAction>
+                          )}
+
+                          {active && isOwner && row.status === 'PENDING' && canCancel && (
+                            <IconAction
+                              label="Hủy kế hoạch"
+                              onClick={() =>
+                                setConfirmState({
+                                  open: true,
+                                  title: 'Hủy kế hoạch bay',
+                                  description: `Xác nhận hủy kế hoạch của UAV ${row.drone?.serialNumber}?`,
+                                  destructive: true,
+                                  action: async () => {
+                                    await api(`/flights/${row.id}/cancel`, 'PUT')
+                                    toast.add({ title: 'Đã hủy kế hoạch bay.', type: 'success' })
+                                    await load()
+                                    onDataChanged?.()
+                                  },
+                                })
+                              }
+                            >
+                              <XCircle />
+                            </IconAction>
+                          )}
+
+                          {!active && isAdmin && (
+                            <IconAction
+                              label="Khôi phục"
+                              onClick={() =>
+                                setConfirmState({
+                                  open: true,
+                                  title: 'Khôi phục kế hoạch bay',
+                                  description: `Khôi phục kế hoạch ${row.drone?.serialNumber}?`,
+                                  action: async () => {
+                                    await api(`/flights/${row.id}/restore`, 'PUT')
+                                    toast.add({ title: 'Đã khôi phục kế hoạch.', type: 'success' })
+                                    await load()
+                                    onDataChanged?.()
+                                  },
+                                })
+                              }
+                            >
+                              <RotateCcw />
+                            </IconAction>
+                          )}
+
+                          {/* Secondary actions in DropdownMenu for Staff */}
+                          {isStaff && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label="Thao tác khác"
+                                  >
+                                    <MoreHorizontal />
+                                  </Button>
+                                }
+                              />
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuGroup>
+                                  {active && ['APPROVED', 'ACTIVE', 'COMPLETED'].includes(row.status) && (
+                                    <>
+                                      <DropdownMenuItem onClick={() => openTracker(row)}>
+                                        <MapIcon />
+                                        <span>Xem lộ trình &amp; UAV</span>
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem onClick={() => void downloadAcceptedPlan(row)}>
+                                        <FileDown />
+                                        <span>Tải lộ trình đã duyệt</span>
+                                      </DropdownMenuItem>
+                                    </>
+                                  )}
+                                  <DropdownMenuItem onClick={() => void openDeliveryDetails(row)}>
+                                    <ArrowLeftRight />
+                                    <span>Xem chuyển dữ liệu</span>
+                                  </DropdownMenuItem>
+                                </DropdownMenuGroup>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })
+              )}
+            </TableBody>
+          </Table>
+        </div>
+
+        <DataPagination
+          page={page}
+          totalPages={totalPages}
+          totalElements={totalElements}
+          onPageChange={setPage}
+        />
+      </CardContent>
+
+      {/* Submit Flight Plan Dialog */}
+      <Dialog open={createOpen} onOpenChange={(open) => !submitting && setCreateOpen(open)}>
+        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-3xl">
+          <form onSubmit={handleSubmitFlight} className="flex flex-col gap-4">
+            <DialogHeader>
+              <DialogTitle>Nộp kế hoạch bay 4D</DialogTitle>
+              <DialogDescription>
+                Chọn UAV, khai báo thời gian (UTC+7) và các waypoint (độ cao 0–120 m AGL).
+              </DialogDescription>
+            </DialogHeader>
+
+            <FieldGroup>
+              <Field>
+                <div className="flex items-center justify-between">
+                  <FieldLabel>Chọn UAV tham gia ({selectedDroneIds.length}/50)</FieldLabel>
+                  <IconAction label="Điền nhanh lộ trình mẫu Đà Nẵng" variant="outline" onClick={fillSampleRoute}>
+                    <Sparkles />
+                  </IconAction>
+                </div>
+                {myDrones.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    Chưa có UAV nào. Hãy khai báo ở mục Phương tiện trước.
+                  </p>
+                ) : (
+                  <div className="grid max-h-36 grid-cols-1 gap-2 overflow-y-auto rounded-lg border p-2.5 sm:grid-cols-2">
+                    {myDrones.map((d) => {
+                      const checked = selectedDroneIds.includes(d.id)
+                      return (
+                        <label
+                          key={d.id}
+                          className="flex cursor-pointer items-center gap-2 rounded-md p-1.5 text-sm hover:bg-muted/60"
+                        >
+                          <Checkbox
+                            checked={checked}
+                            onCheckedChange={(val: boolean) => {
+                              setSelectedDroneIds((prev) =>
+                                val ? [...prev, d.id] : prev.filter((id) => id !== d.id),
+                              )
+                            }}
+                          />
+                          <div className="flex min-w-0 flex-col">
+                            <span className="truncate font-medium">{d.serialNumber}</span>
+                            <span className="truncate text-xs text-muted-foreground">
+                              {d.model} · {DRONE_TYPE_LABELS[d.droneType] || d.droneType}
+                            </span>
+                          </div>
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
+              </Field>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="fl-dep">Điểm đi</FieldLabel>
+                  <Input
+                    id="fl-dep"
+                    maxLength={255}
+                    required
+                    placeholder="Bãi đáp A, Đà Nẵng"
+                    value={departureName}
+                    onChange={(e) => setDepartureName(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="fl-dest">Điểm đến</FieldLabel>
+                  <Input
+                    id="fl-dest"
+                    maxLength={255}
+                    required
+                    placeholder="Bãi đáp B, Đà Nẵng"
+                    value={destinationName}
+                    onChange={(e) => setDestinationName(e.target.value)}
+                  />
+                </Field>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="fl-start">Cất cánh dự kiến (UTC+7)</FieldLabel>
+                  <Input
+                    id="fl-start"
+                    type="datetime-local"
+                    required
+                    value={startTime}
+                    onChange={(e) => {
+                      const v = e.target.value
+                      setStartTime(v)
+                      setWaypoints((prev) => syncEndpointTimes(v, endTime, prev))
+                    }}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="fl-end">Hạ cánh dự kiến (UTC+7)</FieldLabel>
+                  <Input
+                    id="fl-end"
+                    type="datetime-local"
+                    required
+                    value={endTime}
+                    onChange={(e) => {
+                      const v = e.target.value
+                      setEndTime(v)
+                      setWaypoints((prev) => syncEndpointTimes(startTime, v, prev))
+                    }}
+                  />
+                </Field>
+              </div>
+
+              {isBusinessOperator && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel>Người điều khiển (Crew)</FieldLabel>
+                    <Select
+                      value={crewMemberId || 'NONE'}
+                      onValueChange={(v) => {
+                        const val = !v || v === 'NONE' ? '' : v
+                        setCrewMemberId(val)
+                        const found = myCrew.find((m) => m.id === val)
+                        if (found?.certificateCode) setCertificateCode(found.certificateCode)
+                      }}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="NONE">Không chọn phi công</SelectItem>
+                          {myCrew.map((m) => (
+                            <SelectItem key={m.id} value={m.id}>
+                              {m.fullName}
+                              {m.certificateCode ? ` (${m.certificateCode})` : ''}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="fl-cert">Mã chứng chỉ áp dụng</FieldLabel>
+                    <Input
+                      id="fl-cert"
+                      maxLength={100}
+                      placeholder="Tự điền theo Crew hoặc nhập mã"
+                      value={certificateCode}
+                      onChange={(e) => setCertificateCode(e.target.value)}
+                    />
+                  </Field>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <FieldLabel>Lộ trình 4D ({waypoints.length} waypoint)</FieldLabel>
+                  <IconAction
+                    label="Thêm waypoint"
+                    variant="outline"
+                    onClick={() =>
+                      setWaypoints((prev) => syncEndpointTimes(startTime, endTime, [...prev, emptyWaypoint()]))
+                    }
+                  >
+                    <Plus />
+                  </IconAction>
+                </div>
+                <FieldDescription>
+                  Waypoint đầu khớp giờ cất cánh, waypoint cuối khớp giờ hạ cánh. Độ cao 0–120 m AGL.
+                </FieldDescription>
+                <div className="flex flex-col gap-2">
+                  {waypoints.map((wp, idx) => (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-2 items-end gap-2 rounded-lg border p-2.5 sm:grid-cols-[1fr_1fr_100px_1.2fr_auto]"
+                    >
+                      <Field>
+                        <FieldLabel className="text-xs">Vĩ độ</FieldLabel>
+                        <Input
+                          type="number"
+                          step="any"
+                          min={-90}
+                          max={90}
+                          required
+                          value={wp.latitude}
+                          onChange={(e) =>
+                            setWaypoints((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, latitude: e.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel className="text-xs">Kinh độ</FieldLabel>
+                        <Input
+                          type="number"
+                          step="any"
+                          min={-180}
+                          max={180}
+                          required
+                          value={wp.longitude}
+                          onChange={(e) =>
+                            setWaypoints((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, longitude: e.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel className="text-xs">Cao (m)</FieldLabel>
+                        <Input
+                          type="number"
+                          step="any"
+                          min={0}
+                          max={120}
+                          required
+                          value={wp.altitude}
+                          onChange={(e) =>
+                            setWaypoints((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, altitude: e.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel className="text-xs">Thời gian (UTC+7)</FieldLabel>
+                        <Input
+                          type="datetime-local"
+                          required
+                          value={wp.time}
+                          onChange={(e) =>
+                            setWaypoints((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, time: e.target.value } : item,
+                              ),
+                            )
+                          }
+                        />
+                      </Field>
+                      <IconAction
+                        label="Xóa waypoint"
+                        disabled={waypoints.length <= 2}
+                        onClick={() => {
+                          if (waypoints.length > 2) {
+                            setWaypoints((prev) =>
+                              syncEndpointTimes(
+                                startTime,
+                                endTime,
+                                prev.filter((_, i) => i !== idx),
+                              ),
+                            )
+                          }
+                        }}
+                      >
+                        <Trash2 />
+                      </IconAction>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {formError && (
+                <Alert variant="destructive">
+                  <AlertDescription>{formError}</AlertDescription>
+                </Alert>
+              )}
+            </FieldGroup>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={submitting}
+                onClick={() => setCreateOpen(false)}
+              >
+                Hủy
+              </Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? 'Đang gửi...' : 'Nộp kế hoạch chờ duyệt'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Review / Revoke Dialog */}
+      <Dialog
+        open={Boolean(reviewTarget)}
+        onOpenChange={(open) => !open && !reviewSubmitting && setReviewTarget(null)}
+      >
+        <DialogContent>
+          <form onSubmit={handleReviewSubmit} className="flex flex-col gap-4">
+            <DialogHeader>
+              <DialogTitle>
+                {reviewTarget?.status === 'REVOKE'
+                  ? 'Thu hồi phép bay khẩn cấp'
+                  : reviewTarget?.status === 'APPROVED'
+                    ? 'Duyệt kế hoạch bay'
+                    : 'Từ chối kế hoạch bay'}
+              </DialogTitle>
+              <DialogDescription>
+                {reviewTarget &&
+                  `${reviewTarget.row.drone?.serialNumber} · ${reviewTarget.row.departureName || ''} → ${reviewTarget.row.destinationName || ''} · ${formatTime(reviewTarget.row.startTime)}`}
+              </DialogDescription>
+            </DialogHeader>
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="review-note">Ghi chú gửi người vận hành</FieldLabel>
+                <Textarea
+                  id="review-note"
+                  rows={4}
+                  maxLength={1000}
+                  placeholder="Kết quả xem xét hoặc lý do từ chối"
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                />
+              </Field>
+            </FieldGroup>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={reviewSubmitting}
+                onClick={() => setReviewTarget(null)}
+              >
+                Quay lại
+              </Button>
+              <Button
+                type="submit"
+                variant={reviewTarget?.status === 'APPROVED' ? 'default' : 'destructive'}
+                disabled={reviewSubmitting}
+              >
+                {reviewSubmitting ? 'Đang xử lý...' : 'Xác nhận'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Route Preview Dialog */}
+      <Dialog open={Boolean(routeDetailRow)} onOpenChange={(open) => !open && setRouteDetailRow(null)}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>
+              Lộ trình 4D · {routeDetailRow?.drone?.serialNumber}
+            </DialogTitle>
+            <DialogDescription>
+              {routeDetailRow?.departureName} → {routeDetailRow?.destinationName} (
+              {routeDetailRow?.altitudeReference || 'AMSL'})
+            </DialogDescription>
+          </DialogHeader>
+          {routeDetailRow && (
+            <div className="flex flex-col gap-3">
+              <ol className="flex flex-col gap-2 text-sm">
+                {parsePoints(routeDetailRow).map((pt, idx, arr) => (
+                  <li key={idx} className="flex items-center justify-between rounded-lg border p-2.5">
+                    <div className="flex flex-col">
+                      <span className="font-medium">
+                        {idx === 0
+                          ? 'Điểm đi'
+                          : idx === arr.length - 1
+                            ? 'Điểm đến'
+                            : `Waypoint ${idx + 1}`}
+                      </span>
+                      <span className="font-mono text-xs text-muted-foreground">
+                        {pt.latitude}, {pt.longitude} · {pt.altitude} m
+                      </span>
+                    </div>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {formatTime(pt.time)}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              {isStaff && (
+                <details className="rounded-lg border p-2.5 text-xs">
+                  <summary className="cursor-pointer font-medium">JSON quỹ đạo 4D</summary>
+                  <pre className="mt-2 max-h-48 overflow-auto font-mono text-xs text-muted-foreground">
+                    {prettyJson(routeDetailRow.trajectoryJson)}
+                  </pre>
+                </details>
+              )}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Integration Delivery Dialog */}
+      <Dialog open={Boolean(deliveryRows)} onOpenChange={(open) => !open && setDeliveryRows(null)}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Trạng thái chuyển kế hoạch</DialogTitle>
+            <DialogDescription>
+              Phản hồi từ Khối 2 (Mô phỏng) và Khối 4 (Giám sát).
+            </DialogDescription>
+          </DialogHeader>
+          {deliveryRows && deliveryRows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Chưa có bản tin chuyển dữ liệu. Kế hoạch được chuyển sau khi ADMIN duyệt.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {deliveryRows?.map((d) => (
+                <div key={d.id} className="flex flex-col gap-1.5 rounded-lg border p-3 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">
+                      {TARGET_LABELS[d.target] || d.target} · {d.eventType}
+                    </span>
+                    <StatusBadge
+                      status={d.status}
+                      label={DELIVERY_STATUS_LABELS[d.status] || d.status}
+                    />
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    Mã bản tin: {d.id} · {d.attempts} lần gửi
+                    {d.deliveredAt ? ` · Tiếp nhận: ${formatTime(d.deliveredAt)}` : ''}
+                  </span>
+                  {d.lastError && <p className="text-xs text-destructive">{d.lastError}</p>}
+                  {d.receipt && <p className="text-xs text-muted-foreground">Phản hồi: {d.receipt}</p>}
+                  <details className="text-xs">
+                    <summary className="cursor-pointer font-medium text-muted-foreground">
+                      Dữ liệu chuyển đi
+                    </summary>
+                    <pre className="mt-2 max-h-48 overflow-auto rounded bg-muted p-2 font-mono text-xs">
+                      {prettyJson(d.payloadJson)}
+                    </pre>
+                  </details>
+                </div>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Tracker Iframe Dialog */}
+      <Dialog open={Boolean(trackerInfo)} onOpenChange={(open) => !open && setTrackerInfo(null)}>
+        <DialogContent
+          className={
+            trackerFullscreen
+              ? 'flex h-svh w-svw max-w-none flex-col gap-3 rounded-none p-4 sm:max-w-none'
+              : 'flex h-[85vh] max-w-[92vw] flex-col gap-3 p-4 sm:max-w-5xl'
+          }
+        >
+          <DialogHeader className="flex shrink-0 flex-row items-center justify-between gap-2 pr-8">
+            <DialogTitle className="truncate text-sm">{trackerInfo?.title}</DialogTitle>
+            <IconAction
+              label={trackerFullscreen ? 'Thu nhỏ' : 'Toàn màn hình'}
+              variant="outline"
+              onClick={() => setTrackerFullscreen((p) => !p)}
+            >
+              {trackerFullscreen ? <Minimize2 /> : <Maximize2 />}
+            </IconAction>
+          </DialogHeader>
+          {trackerInfo && (
+            <iframe
+              title="Bản đồ lộ trình và UAV trực quan"
+              src={trackerInfo.url}
+              className="min-h-0 w-full flex-1 rounded-lg border bg-muted"
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={confirmState.open}
+        onOpenChange={(open) => setConfirmState((p) => ({ ...p, open }))}
+        title={confirmState.title}
+        description={confirmState.description}
+        destructive={confirmState.destructive}
+        onConfirm={confirmState.action}
+      />
+    </Card>
+  )
+}
