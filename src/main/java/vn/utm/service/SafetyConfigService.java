@@ -16,11 +16,18 @@ public class SafetyConfigService {
     private final SafetyConfigRepository configs;
     private final SystemLogRepository logs;
     private final AuthService auth;
+    private final Khoi4SyncService sync;
 
     public SafetyConfigService(SafetyConfigRepository configs, SystemLogRepository logs, AuthService auth) {
+        this(configs, logs, auth, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SafetyConfigService(SafetyConfigRepository configs, SystemLogRepository logs, AuthService auth, Khoi4SyncService sync) {
         this.configs = configs;
         this.logs = logs;
         this.auth = auth;
+        this.sync = sync;
     }
 
     @Transactional(readOnly = true)
@@ -100,6 +107,7 @@ public class SafetyConfigService {
         config.recordActor(actor.getId());
         configs.save(config);
         log(actor, "SAFETY_CONFIG_SAVE", config.getCode() + ":H=" + hSep + "m,V=" + vSep + "m,auto=" + autoAlt + "m");
+        if (sync != null) sync.pushSafetyConfig(id == null ? "safety.created" : "safety.updated", config);
         return config;
     }
 
@@ -114,6 +122,7 @@ public class SafetyConfigService {
             config.softDelete(actor.getId());
         }
         log(actor, restore ? "SAFETY_CONFIG_RESTORE" : "SAFETY_CONFIG_DELETE", config.getCode());
+        if (sync != null) sync.pushSafetyConfig(restore ? "safety.restored" : "safety.deleted", config);
         return config;
     }
 

@@ -186,6 +186,10 @@ public class FlightIntegrationService {
         plan.put("uavCount", flight.getUavCount()); plan.put("operatorId", flight.getOperator().getId());
         plan.put("droneId", flight.getDrone().getId()); plan.put("serialNumber", flight.getDrone().getSerialNumber());
         plan.put("droneType", flight.getDrone().getDroneType());
+        if (flight.getDrone().getUvin() != null) plan.put("uvin", flight.getDrone().getUvin());
+        if (flight.getDrone().getRegistrationStatus() != null) {
+            plan.put("registrationStatus", flight.getDrone().getRegistrationStatus().name());
+        }
         plan.put("performanceProfile", Map.of("maxSpeedMps", flight.getDrone().getMaxSpeed(),
                 "maxFlightTimeMinutes", flight.getDrone().getMaxFlightTime()));
         plan.put("departureName", flight.getDepartureName()); plan.put("destinationName", flight.getDestinationName());

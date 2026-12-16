@@ -26,13 +26,22 @@ public class UtmService {
     private final AuthService auth;
     private final ObjectMapper mapper;
     private final FlightIntegrationService integration;
+    private final Khoi4SyncService sync;
 
     public UtmService(UserAccountRepository users, RoleRepository roles, DroneRepository drones,
                       FlightPlanRepository flights, CrewMemberRepository crewMembers, SystemLogRepository logs,
                       AuthService auth, ObjectMapper mapper, FlightIntegrationService integration) {
+        this(users, roles, drones, flights, crewMembers, logs, auth, mapper, integration, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public UtmService(UserAccountRepository users, RoleRepository roles, DroneRepository drones,
+                      FlightPlanRepository flights, CrewMemberRepository crewMembers, SystemLogRepository logs,
+                      AuthService auth, ObjectMapper mapper, FlightIntegrationService integration,
+                      Khoi4SyncService sync) {
         this.users = users; this.roles = roles; this.drones = drones;
         this.flights = flights; this.crewMembers = crewMembers; this.logs = logs; this.auth = auth;
-        this.mapper = mapper; this.integration = integration;
+        this.mapper = mapper; this.integration = integration; this.sync = sync;
     }
 
     private <T extends BaseEntity> T live(T entity) {
@@ -552,6 +561,7 @@ public class UtmService {
         drone.setReviewNote(trimmedNote);
         drone.recordActor(actor.getId());
         log(actor, "DRONE_REVIEW", drone.getSerialNumber() + ":" + status + (drone.getUvin() != null ? ":" + drone.getUvin() : ""));
+        if (sync != null) sync.pushDrone("drone.uvin.updated", drone);
         return drone;
     }
 

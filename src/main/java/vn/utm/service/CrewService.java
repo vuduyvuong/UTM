@@ -19,11 +19,18 @@ public class CrewService {
     private final CrewMemberRepository crew;
     private final SystemLogRepository logs;
     private final AuthService auth;
+    private final Khoi4SyncService sync;
 
     public CrewService(CrewMemberRepository crew, SystemLogRepository logs, AuthService auth) {
+        this(crew, logs, auth, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public CrewService(CrewMemberRepository crew, SystemLogRepository logs, AuthService auth, Khoi4SyncService sync) {
         this.crew = crew;
         this.logs = logs;
         this.auth = auth;
+        this.sync = sync;
     }
 
     @Transactional(readOnly = true)
@@ -80,6 +87,7 @@ public class CrewService {
         member.recordActor(actor.getId());
         crew.save(member);
         log(actor, "CREW_CREATE", member.getFullName());
+        if (sync != null) sync.pushCrew("crew.created", member);
         return member;
     }
 
@@ -97,6 +105,7 @@ public class CrewService {
         }
         member.recordActor(actor.getId());
         log(actor, "CREW_UPDATE", member.getId().toString());
+        if (sync != null) sync.pushCrew("crew.updated", member);
         return member;
     }
 
@@ -191,6 +200,7 @@ public class CrewService {
             member.softDelete(actor.getId());
         }
         log(actor, restore ? "CREW_RESTORE" : "CREW_DELETE", member.getId().toString());
+        if (sync != null) sync.pushCrew(restore ? "crew.restored" : "crew.deleted", member);
         return member;
     }
 
@@ -213,6 +223,7 @@ public class CrewService {
         member.setVerificationNote(trimmedNote);
         member.recordActor(actor.getId());
         log(actor, "CREW_VERIFY", member.getFullName() + ":" + status);
+        if (sync != null) sync.pushCrew("crew.verified", member);
         return member;
     }
 

@@ -27,15 +27,24 @@ public class IntegrationController {
     private final MonitoringFeedbackService monitoringFeedback;
     private final DroneRepository drones;
     private final FlightPlanRepository flights;
+    private final GeozoneRepository geozones;
+    private final SafetyConfigRepository safetyConfigs;
+    private final CrewMemberRepository crewMembers;
+    private final Khoi4SyncService syncService;
     private final ObjectMapper mapper;
 
     public IntegrationController(FlightIntegrationService integration, UtmService utm, AuthService auth,
             MonitoringFeedbackService monitoringFeedback, DroneRepository drones, FlightPlanRepository flights,
-            ObjectMapper mapper) {
+            GeozoneRepository geozones, SafetyConfigRepository safetyConfigs, CrewMemberRepository crewMembers,
+            Khoi4SyncService syncService, ObjectMapper mapper) {
         this.integration = integration; this.utm = utm; this.auth = auth;
         this.monitoringFeedback = monitoringFeedback;
         this.drones = drones;
         this.flights = flights;
+        this.geozones = geozones;
+        this.safetyConfigs = safetyConfigs;
+        this.crewMembers = crewMembers;
+        this.syncService = syncService;
         this.mapper = mapper;
     }
 
@@ -127,13 +136,7 @@ public class IntegrationController {
 
         List<Map<String, Object>> result = new ArrayList<>();
         for (Drone d : activeDrones) {
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("droneId", d.getId());
-            item.put("serialNumber", d.getSerialNumber());
-            item.put("model", d.getModel());
-            item.put("droneType", d.getDroneType());
-            item.put("maxSpeed", d.getMaxSpeed());
-            item.put("ownerUsername", d.getOwner() != null ? d.getOwner().getUsername() : null);
+            Map<String, Object> item = syncService.toDroneMap(d);
             FlightPlan fp = latestPlanByDrone.get(d.getId());
             if (fp != null) {
                 Map<String, Object> fpMap = new LinkedHashMap<>();
@@ -177,10 +180,25 @@ public class IntegrationController {
             item.put("departure_time_utc", fp.getStartTime() != null ? fp.getStartTime().toString() : null);
             item.put("estimated_arrival_time_utc", fp.getEndTime() != null ? fp.getEndTime().toString() : null);
             if (fp.getDrone() != null) {
+                item.put("uvin", fp.getDrone().getUvin());
+                item.put("registration_status", fp.getDrone().getRegistrationStatus() != null
+                        ? fp.getDrone().getRegistrationStatus().name() : null);
                 Map<String, Object> profile = new LinkedHashMap<>();
                 profile.put("max_speed_mps", fp.getDrone().getMaxSpeed());
                 profile.put("max_flight_time_min", fp.getDrone().getMaxFlightTime());
                 item.put("uav_profile", profile);
+            }
+            if (fp.getCrewMember() != null || fp.getAssignedCertificateCode() != null) {
+                Map<String, Object> crewInfo = new LinkedHashMap<>();
+                if (fp.getCrewMember() != null) {
+                    crewInfo.put("crew_member_id", fp.getCrewMember().getId());
+                    crewInfo.put("full_name", fp.getCrewMember().getFullName());
+                    crewInfo.put("verification_status", fp.getCrewMember().getVerificationStatus() != null
+                            ? fp.getCrewMember().getVerificationStatus().name() : null);
+                }
+                crewInfo.put("assigned_certificate_code", fp.getAssignedCertificateCode());
+                crewInfo.put("assigned_certificate_type", fp.getAssignedCertificateType());
+                item.put("crew", crewInfo);
             }
             try {
                 item.put("waypoints", fp.getTrajectoryJson() != null ? mapper.readTree(fp.getTrajectoryJson()) : List.of());
@@ -190,5 +208,49 @@ public class IntegrationController {
             result.add(item);
         }
         return result;
+    }
+
+    @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.OPTIONS})
+    @GetMapping("/integration/geozones")
+    @Operation(summary = "Danh sách vùng cấm/hạn chế bay cho Khối 4", description = "Trả toàn bộ Geozones (NFZ/Restricted/TFR_UVR) đang hiệu lực để Khối 4 hiển thị và cảnh báo xâm nhập.")
+    public List<Map<String, Object>> getIntegrationGeozones() {
+        return geozones.findAll().stream()
+                .filter(z -> z.isActive() && z.getDeletedAt() == null)
+                .sorted(Comparator.comparing(Geozone::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(syncService::toGeozoneMap)
+                .toList();
+    }
+
+    @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.OPTIONS})
+    @GetMapping("/integration/safety-configs")
+    @Operation(summary = "Danh sách ngưỡng an toàn cho Khối 4", description = "Trả các bộ cấu hình tách biệt ngang/dọc, đệm thời gian và trần bay đang hiệu lực cho Khối 4.")
+    public List<Map<String, Object>> getIntegrationSafetyConfigs() {
+        return safetyConfigs.findAll().stream()
+                .filter(c -> c.isActive() && c.getDeletedAt() == null)
+                .sorted(Comparator.comparing(SafetyConfig::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(syncService::toSafetyConfigMap)
+                .toList();
+    }
+
+    @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.OPTIONS})
+    @GetMapping("/integration/drones")
+    @Operation(summary = "Danh sách UAV & mã UVIN cho Khối 4", description = "Trả toàn bộ UAV đang hiệu lực kèm mã định danh UVIN và trạng thái thẩm định.")
+    public List<Map<String, Object>> getIntegrationDrones() {
+        return drones.findAll().stream()
+                .filter(d -> d.isActive() && d.getDeletedAt() == null)
+                .sorted(Comparator.comparing(Drone::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(syncService::toDroneMap)
+                .toList();
+    }
+
+    @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.OPTIONS})
+    @GetMapping("/integration/crew")
+    @Operation(summary = "Danh sách nhân sự Crew & chứng chỉ cho Khối 4", description = "Trả toàn bộ nhân sự điều khiển đang hiệu lực kèm thông tin chứng chỉ và trạng thái xác thực.")
+    public List<Map<String, Object>> getIntegrationCrew() {
+        return crewMembers.findAll().stream()
+                .filter(m -> m.isActive() && m.getDeletedAt() == null)
+                .sorted(Comparator.comparing(CrewMember::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .map(syncService::toCrewMap)
+                .toList();
     }
 }

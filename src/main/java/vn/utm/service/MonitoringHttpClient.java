@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -17,8 +19,10 @@ public class MonitoringHttpClient {
             .connectTimeout(Duration.ofSeconds(3)).build();
     private final ObjectMapper mapper;
     private final String url;
+    private final String baseMonitoringUrl;
     private final String simulationUrl;
     private final String token;
+    private final boolean httpEnabled;
 
     public MonitoringHttpClient(ObjectMapper mapper, String url, String token, String mode) {
         this(mapper, url, "", token, mode);
@@ -34,7 +38,8 @@ public class MonitoringHttpClient {
         this.url = url.trim();
         this.simulationUrl = simulationUrl == null ? "" : simulationUrl.trim();
         this.token = token.trim();
-        if (mode.trim().equalsIgnoreCase("http")) {
+        this.httpEnabled = mode != null && mode.trim().equalsIgnoreCase("http");
+        if (this.httpEnabled) {
             validateEndpoint(this.url, "monitoring-url");
             if (this.token.length() < 16)
                 throw new IllegalArgumentException("Chế độ http cần monitoring-url HTTP(S) và monitoring-token ít nhất 16 ký tự");
@@ -42,6 +47,41 @@ public class MonitoringHttpClient {
                 validateEndpoint(this.simulationUrl, "simulation-url");
             }
         }
+        this.baseMonitoringUrl = deriveBaseUrl(this.url);
+    }
+
+    private String deriveBaseUrl(String endpointStr) {
+        if (endpointStr == null || endpointStr.isBlank()) return "";
+        try {
+            URI u = URI.create(endpointStr);
+            if (u.getScheme() == null || u.getHost() == null) return "";
+            return u.getPort() > 0
+                    ? u.getScheme() + "://" + u.getHost() + ":" + u.getPort()
+                    : u.getScheme() + "://" + u.getHost();
+        } catch (IllegalArgumentException ex) {
+            return "";
+        }
+    }
+
+    /** Non-blocking best-effort push for Geozone, SafetyConfig, Drone UVIN, and Crew sync to Khối 4. */
+    public void pushMonitoringEventAsync(String subPath, Map<String, Object> payload) {
+        if (!httpEnabled || baseMonitoringUrl.isBlank() || payload == null) return;
+        String targetUrl = baseMonitoringUrl + subPath;
+        CompletableFuture.runAsync(() -> {
+            try {
+                String json = mapper.writeValueAsString(payload);
+                var reqBuilder = HttpRequest.newBuilder(URI.create(targetUrl))
+                        .timeout(Duration.ofSeconds(3))
+                        .header("Content-Type", "application/json");
+                if (!token.isBlank()) {
+                    reqBuilder.header("X-UTM-Integration-Key", token);
+                }
+                client.send(reqBuilder.POST(HttpRequest.BodyPublishers.ofString(json)).build(),
+                        HttpResponse.BodyHandlers.discarding());
+            } catch (Exception ignored) {
+                // Best-effort sync; Khối 4 also has Pull APIs on Khối 1.
+            }
+        });
     }
 
     private void validateEndpoint(String endpointStr, String label) {

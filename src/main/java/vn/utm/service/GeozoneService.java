@@ -19,11 +19,18 @@ public class GeozoneService {
     private final GeozoneRepository geozones;
     private final SystemLogRepository logs;
     private final AuthService auth;
+    private final Khoi4SyncService sync;
 
     public GeozoneService(GeozoneRepository geozones, SystemLogRepository logs, AuthService auth) {
+        this(geozones, logs, auth, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public GeozoneService(GeozoneRepository geozones, SystemLogRepository logs, AuthService auth, Khoi4SyncService sync) {
         this.geozones = geozones;
         this.logs = logs;
         this.auth = auth;
+        this.sync = sync;
     }
 
     @Transactional(readOnly = true)
@@ -117,6 +124,7 @@ public class GeozoneService {
         zone.recordActor(actor.getId());
         geozones.save(zone);
         log(actor, "GEOZONE_SAVE", zone.getCode() + ":" + zone.getZoneType());
+        if (sync != null) sync.pushGeozone(id == null ? "geozone.created" : "geozone.updated", zone);
         return zone;
     }
 
@@ -130,6 +138,7 @@ public class GeozoneService {
             zone.softDelete(actor.getId());
         }
         log(actor, restore ? "GEOZONE_RESTORE" : "GEOZONE_DELETE", zone.getCode());
+        if (sync != null) sync.pushGeozone(restore ? "geozone.restored" : "geozone.deleted", zone);
         return zone;
     }
 
