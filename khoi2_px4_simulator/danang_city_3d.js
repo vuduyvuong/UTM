@@ -1,9 +1,10 @@
 /**
- * Exact 1-to-1 3D Da Nang Urban Environment & Articulated UAV Builders
- * Synchronized directly with Khối 4 (`src/data/danang3DEnvironment.ts` & `src/features/map3d/threeBuilders.ts`)
- * so Khối 2 (:8001) and Khối 4 (:3000) share the exact same 3D city map.
+ * Exact 1-to-1 3D Da Nang Urban Environment & 36-Tile Real LOD Map Streamer
+ * Synchronized directly with Khối 4 (`src/features/map3d/threeBuilders.ts` & `lodMapStreamer.ts`)
+ * so Khối 2 (:8001) and Khối 4 (:3000) share the exact same 20 km² Da Nang 3D city map.
  */
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const EARTH_RADIUS_METERS = 6371008.8;
 export const DANANG_ENU_ORIGIN = {
@@ -25,6 +26,75 @@ export function wgs84ToThree(lat, lon, altM = 0) {
 
 export function enuToThree(xEast, yNorth, zUp = 0) {
   return new THREE.Vector3(xEast, zUp, -yNorth);
+}
+
+const REAL_MAP_ORIGIN = { latitude: 16.058021, longitude: 108.226705, altitude_m: 0 };
+
+function getRealMapWorldBounds() {
+  const anchor = wgs84ToThree(REAL_MAP_ORIGIN.latitude, REAL_MAP_ORIGIN.longitude, 0);
+  return {
+    minX: anchor.x - 2236,
+    maxX: anchor.x + 2236,
+    minZ: anchor.z - 2236,
+    maxZ: anchor.z + 2236,
+  };
+}
+
+function isInsideRealLodMapFootprint(worldX, worldZ, margin = 18) {
+  const b = getRealMapWorldBounds();
+  return (
+    worldX >= b.minX - margin &&
+    worldX <= b.maxX + margin &&
+    worldZ >= b.minZ - margin &&
+    worldZ <= b.maxZ + margin
+  );
+}
+
+function clipEnuPolylineOutsideRealMap(points, b) {
+  const pieces = [];
+  let current = [];
+  const isInside = (p) => {
+    const wz = -p.y;
+    return p.x > b.minX && p.x < b.maxX && wz > b.minZ && wz < b.maxZ;
+  };
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (!isInside(p)) {
+      current.push(p);
+    } else if (current.length > 0) {
+      if (current.length >= 2) pieces.push(current);
+      current = [];
+    }
+  }
+  if (current.length >= 2) pieces.push(current);
+  return pieces;
+}
+
+function createDaylightGroundTexture() {
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#6f7f6d';
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= size; i += 32) {
+    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(size, i); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(45, 58, 46, 0.14)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= size; i += 256) {
+    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(size, i); ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 export const DANANG_3D_BUILDINGS = [
@@ -346,56 +416,114 @@ function buildArchitecturalBridge(bridge) {
   return group;
 }
 
-export function buildDaNangCityEnvironment() {
+export function buildDaNangCityEnvironment({ useRealLodMap = true } = {}) {
   const cityGroup = new THREE.Group();
   cityGroup.name = 'DANANG_3D_CITY';
+  const realBounds = getRealMapWorldBounds();
+  const skipInside = (wx, wz, margin = 18) => useRealLodMap && isInsideRealLodMapFootprint(wx, wz, margin);
+
+  const groundTex = createGroundGridTexture();
+  const daylightTex = createDaylightGroundTexture();
+  let groundGeo;
+  if (useRealLodMap) {
+    const outerHalf = 7000;
+    const groundShape = new THREE.Shape();
+    groundShape.moveTo(-outerHalf, -outerHalf);
+    groundShape.lineTo(outerHalf, -outerHalf);
+    groundShape.lineTo(outerHalf, outerHalf);
+    groundShape.lineTo(-outerHalf, outerHalf);
+    groundShape.closePath();
+
+    const holePath = new THREE.Path();
+    holePath.moveTo(realBounds.minX, -realBounds.maxZ);
+    holePath.lineTo(realBounds.maxX, -realBounds.maxZ);
+    holePath.lineTo(realBounds.maxX, -realBounds.minZ);
+    holePath.lineTo(realBounds.minX, -realBounds.minZ);
+    holePath.closePath();
+    groundShape.holes.push(holePath);
+
+    groundGeo = new THREE.ShapeGeometry(groundShape);
+    const posAttr = groundGeo.attributes.position;
+    const uvArr = new Float32Array(posAttr.count * 2);
+    const tileSpanM = 14000 / 16;
+    for (let i = 0; i < posAttr.count; i++) {
+      uvArr[i * 2] = (posAttr.getX(i) + outerHalf) / tileSpanM;
+      uvArr[i * 2 + 1] = (posAttr.getY(i) + outerHalf) / tileSpanM;
+    }
+    groundGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+  } else {
+    groundGeo = new THREE.PlaneGeometry(14000, 14000);
+  }
 
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(14000, 14000),
-    new THREE.MeshStandardMaterial({ map: createGroundGridTexture(), roughness: 0.92, metalness: 0.08 })
+    groundGeo,
+    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.92, metalness: 0.08 })
   );
+  ground.name = 'OUTER_GROUND';
+  ground.userData.darkMap = groundTex;
+  ground.userData.daylightMap = daylightTex;
   ground.rotation.x = -Math.PI / 2;
   cityGroup.add(ground);
 
   const beach = new THREE.Mesh(new THREE.PlaneGeometry(220, 11000), new THREE.MeshStandardMaterial({ color: '#42392b', roughness: 0.95 }));
+  beach.name = 'OUTER_BEACH';
   beach.rotation.x = -Math.PI / 2;
-  beach.position.set(2520, 0.25, 0);
+  beach.position.set(useRealLodMap ? 2590 : 2520, 0.25, 0);
   cityGroup.add(beach);
 
   const seaMat = new THREE.MeshStandardMaterial({ color: '#072a46', roughness: 0.22, metalness: 0.45 });
   const sea = new THREE.Mesh(new THREE.PlaneGeometry(4600, 14000), seaMat);
+  sea.name = 'OUTER_SEA';
   sea.rotation.x = -Math.PI / 2;
   sea.position.set(4900, 0.4, 0);
   cityGroup.add(sea);
 
   const bay = new THREE.Mesh(new THREE.PlaneGeometry(7500, 2600), seaMat);
+  bay.name = 'OUTER_BAY';
   bay.rotation.x = -Math.PI / 2;
   bay.position.set(-400, 0.4, -5500);
   cityGroup.add(bay);
 
-  cityGroup.add(new THREE.Mesh(
-    buildRibbonGeometry(DANANG_RIVER_CENTERLINE_ENU, 330, 0.65),
-    new THREE.MeshStandardMaterial({ color: '#0a3a5c', emissive: '#062038', emissiveIntensity: 0.35, roughness: 0.18, metalness: 0.55, side: THREE.DoubleSide })
-  ));
+  const riverMat = new THREE.MeshStandardMaterial({ color: '#0a3a5c', emissive: '#062038', emissiveIntensity: 0.35, roughness: 0.18, metalness: 0.55, side: THREE.DoubleSide });
+  const riverPieces = useRealLodMap
+    ? clipEnuPolylineOutsideRealMap(DANANG_RIVER_CENTERLINE_ENU, realBounds)
+    : [DANANG_RIVER_CENTERLINE_ENU];
+  riverPieces.forEach((pts) => {
+    const riverMesh = new THREE.Mesh(buildRibbonGeometry(pts, 330, 0.65), riverMat);
+    riverMesh.name = 'OUTER_RIVER';
+    cityGroup.add(riverMesh);
+  });
 
-  const airportPad = new THREE.Mesh(new THREE.PlaneGeometry(2400, 3600), new THREE.MeshStandardMaterial({ color: '#141d2e', roughness: 0.9 }));
+  const airportPad = new THREE.Mesh(
+    new THREE.PlaneGeometry(useRealLodMap ? 1740 : 2400, 3600),
+    new THREE.MeshStandardMaterial({ color: '#141d2e', roughness: 0.9 })
+  );
+  airportPad.name = 'OUTER_AIRPORT';
   airportPad.rotation.x = -Math.PI / 2;
-  airportPad.position.set(-2550, 0.35, 1900);
+  airportPad.position.set(useRealLodMap ? -2880 : -2550, useRealLodMap ? 0.8 : 0.35, 1900);
   cityGroup.add(airportPad);
   for (const rxOffset of [-180, 180]) {
     const runway = new THREE.Mesh(new THREE.PlaneGeometry(52, 2900), new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.75 }));
+    runway.name = 'OUTER_RUNWAY';
     runway.rotation.x = -Math.PI / 2;
-    runway.position.set(-2550 + rxOffset, 0.6, 1850);
+    runway.position.set(-2550 + rxOffset, useRealLodMap ? 1.8 : 0.6, 1850);
     cityGroup.add(runway);
   }
 
   const roadMat = new THREE.MeshStandardMaterial({ color: '#172235', roughness: 0.85, side: THREE.DoubleSide });
   DANANG_ROADS_ENU.forEach((road) => {
-    cityGroup.add(new THREE.Mesh(buildRibbonGeometry(road.points, road.widthM, 0.9), roadMat));
-    cityGroup.add(new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(road.points.map((pt) => enuToThree(pt.x, pt.y, 1.35))),
-      new THREE.LineBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.42 })
-    ));
+    const pieces = useRealLodMap
+      ? clipEnuPolylineOutsideRealMap(road.points, realBounds)
+      : [road.points];
+    pieces.forEach((pts) => {
+      const roadMesh = new THREE.Mesh(buildRibbonGeometry(pts, road.widthM, 0.9), roadMat);
+      roadMesh.name = 'OUTER_ROAD';
+      cityGroup.add(roadMesh);
+      cityGroup.add(new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints(pts.map((pt) => enuToThree(pt.x, pt.y, 1.35))),
+        new THREE.LineBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.42 })
+      ));
+    });
   });
 
   DANANG_3D_TERRAIN_BLOCKS.forEach((tb) => {
@@ -412,6 +540,7 @@ export function buildDaNangCityEnvironment() {
   const edgesMat = new THREE.LineBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.35 });
   DANANG_3D_BUILDINGS.forEach((bld) => {
     const pos = wgs84ToThree(bld.latitude, bld.longitude, 0);
+    if (skipInside(pos.x, pos.z)) return;
     const geo = new THREE.BoxGeometry(bld.widthM, bld.heightM, bld.depthM);
     const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: bld.color, roughness: 0.45, metalness: 0.35 }));
     mesh.position.set(pos.x, bld.heightM / 2, pos.z);
@@ -429,7 +558,7 @@ export function buildDaNangCityEnvironment() {
     cityGroup.add(crown);
   });
 
-  const urbanBlocks = generateUrbanDistrictBlocks();
+  const urbanBlocks = generateUrbanDistrictBlocks().filter((b) => !skipInside(b.x, -b.y));
   if (urbanBlocks.length > 0) {
     const instMesh = new THREE.InstancedMesh(
       new THREE.BoxGeometry(1, 1, 1),
@@ -471,13 +600,14 @@ export function buildDaNangCityEnvironment() {
     }
   }
 
-  const totalTrees = DANANG_PARKS_ENU.reduce((acc, p) => acc + p.treeCount, 0);
+  const visibleParks = DANANG_PARKS_ENU.filter((p) => !skipInside(p.x, -p.y, 20));
+  const totalTrees = visibleParks.reduce((acc, p) => acc + p.treeCount, 0);
   if (totalTrees > 0) {
     const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.9, 1.3, 5.5, 6), new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.9 }), totalTrees);
     const crowns = new THREE.InstancedMesh(new THREE.ConeGeometry(4.6, 10.5, 7), new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.85, flatShading: true }), totalTrees);
     const treeDummy = new THREE.Object3D();
     let treeIdx = 0;
-    DANANG_PARKS_ENU.forEach((park, pIdx) => {
+    visibleParks.forEach((park, pIdx) => {
       const parkPad = new THREE.Mesh(new THREE.BoxGeometry(park.widthM, 0.7, park.depthM), new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.95 }));
       parkPad.position.copy(enuToThree(park.x, park.y, 0.75));
       cityGroup.add(parkPad);
@@ -503,10 +633,16 @@ export function buildDaNangCityEnvironment() {
     cityGroup.add(trunks, crowns);
   }
 
-  DANANG_3D_BRIDGES.forEach((bridge) => cityGroup.add(buildArchitecturalBridge(bridge)));
+  DANANG_3D_BRIDGES.forEach((bridge) => {
+    const start = wgs84ToThree(bridge.startLat, bridge.startLon, 0);
+    const end = wgs84ToThree(bridge.endLat, bridge.endLon, 0);
+    if (skipInside((start.x + end.x) * 0.5, (start.z + end.z) * 0.5, 50)) return;
+    cityGroup.add(buildArchitecturalBridge(bridge));
+  });
 
   DANANG_VERTIPORT_PADS.forEach((pad) => {
     const pos = wgs84ToThree(pad.latitude, pad.longitude, 0);
+    if (skipInside(pos.x, pos.z, 10)) return;
     const padCylinder = new THREE.Mesh(
       new THREE.CylinderGeometry(pad.radiusM, pad.radiusM * 1.08, 2.5, 24),
       [
@@ -520,4 +656,347 @@ export function buildDaNangCityEnvironment() {
   });
 
   return cityGroup;
+}
+
+export function applyOuterCityTheme(cityGroup, theme) {
+  const isDay = theme === 'DAYLIGHT';
+  cityGroup.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mat = obj.material;
+    if (!mat.isMeshStandardMaterial) return;
+    if (obj.name === 'OUTER_GROUND') {
+      mat.map = isDay ? obj.userData.daylightMap : obj.userData.darkMap;
+      mat.color.set('#ffffff');
+      mat.roughness = isDay ? 0.98 : 0.92;
+      mat.metalness = isDay ? 0.0 : 0.08;
+      mat.needsUpdate = true;
+    } else if (obj.name === 'OUTER_SEA' || obj.name === 'OUTER_BAY') {
+      mat.color.set(isDay ? '#1d6f96' : '#072a46');
+      mat.needsUpdate = true;
+    } else if (obj.name === 'OUTER_BEACH') {
+      mat.color.set(isDay ? '#c9b896' : '#42392b');
+      mat.needsUpdate = true;
+    } else if (obj.name === 'OUTER_RIVER') {
+      mat.color.set(isDay ? '#255c72' : '#0a3a5c');
+      mat.emissiveIntensity = isDay ? 0.05 : 0.35;
+      mat.needsUpdate = true;
+    } else if (obj.name === 'OUTER_AIRPORT') {
+      mat.color.set(isDay ? '#64748b' : '#141d2e');
+      mat.needsUpdate = true;
+    } else if (obj.name === 'OUTER_RUNWAY') {
+      mat.color.set(isDay ? '#334155' : '#1f2937');
+      mat.needsUpdate = true;
+    } else if (obj.name === 'OUTER_ROAD') {
+      mat.color.set(isDay ? '#525e6d' : '#172235');
+      mat.needsUpdate = true;
+    }
+  });
+}
+
+function applyLodMaterialTheme(mat, theme, maxAnisotropy) {
+  if (!mat || !mat.isMeshStandardMaterial) return;
+  if (!mat.userData.origColor) {
+    mat.userData.origColor = mat.color.clone();
+  }
+  const name = mat.name || '';
+  const isAerial = name.startsWith('aerial_') || Boolean(mat.map);
+  const isCauRong = name === 'landmark_cau_rong';
+
+  if (mat.map) {
+    mat.map.colorSpace = THREE.SRGBColorSpace;
+    mat.map.anisotropy = maxAnisotropy;
+    mat.map.needsUpdate = true;
+  }
+
+  if (theme === 'DARK_TACTICAL') {
+    if (isAerial) {
+      mat.color.set('#849bb8');
+      mat.roughness = 0.92;
+      mat.metalness = 0.04;
+    } else if (isCauRong) {
+      mat.color.set('#f59e0b');
+      mat.emissive.set('#78350f');
+      mat.emissiveIntensity = 0.25;
+      mat.roughness = 0.45;
+      mat.metalness = 0.35;
+    } else {
+      const orig = mat.userData.origColor;
+      const luma = orig.r * 0.299 + orig.g * 0.587 + orig.b * 0.114;
+      mat.color.set(luma < 0.78 ? '#28364b' : luma < 0.85 ? '#334155' : '#475569');
+      mat.emissive.setHex(0x000000);
+      mat.emissiveIntensity = 0;
+      mat.roughness = 0.76;
+      mat.metalness = 0.16;
+    }
+  } else {
+    if (isAerial) {
+      mat.color.set('#ffffff');
+      mat.roughness = 0.9;
+      mat.metalness = 0.02;
+    } else if (isCauRong) {
+      mat.color.set('#eab308');
+      mat.emissive.setHex(0x000000);
+      mat.emissiveIntensity = 0;
+      mat.roughness = 0.5;
+      mat.metalness = 0.3;
+    } else {
+      mat.color.copy(mat.userData.origColor);
+      mat.emissive.setHex(0x000000);
+      mat.emissiveIntensity = 0;
+      mat.roughness = 0.82;
+      mat.metalness = 0.05;
+    }
+  }
+  mat.needsUpdate = true;
+}
+
+/**
+ * Exact 1-to-1 port of Khối 4's `DaNangLodMapStreamer` (36-tile 20 km² GLB aerial map).
+ */
+export class DaNangLodMapStreamer {
+  constructor({ baseUrl = '/models/danang_map', maxAnisotropy = 4, initialTheme = 'DARK_TACTICAL', onStatsChange } = {}) {
+    this.baseUrl = baseUrl;
+    this.maxAnisotropy = Math.min(8, maxAnisotropy);
+    this.theme = initialTheme;
+    this.onStatsChange = onStatsChange;
+    this.loader = new GLTFLoader();
+    THREE.Cache.enabled = true;
+
+    this.rootGroup = new THREE.Group();
+    this.rootGroup.name = 'DANANG_REAL_LOD_MAP';
+    this.manifest = null;
+    this.cells = [];
+    this.overviewGroup = null;
+    this.lastUpdateMs = 0;
+    this.activeLoads = 0;
+    this.lastStatsSignature = '';
+
+    this.maxOverviewCamY = 950;
+    this.camNearRadius = 1100;
+    this.focusNearRadius = 760;
+    this.maxActiveHighCells = 6;
+    this.maxConcurrentLoads = 2;
+    this.maxCachedHighCells = 12;
+
+    this.gridSize = 64;
+    this.gridMin = -2236;
+    this.gridSpan = 4472;
+    this.terrainHeightGrid = null;
+    this.mapAnchorXZ = null;
+  }
+
+  async init() {
+    const resp = await fetch(`${this.baseUrl}/manifest.json`);
+    if (!resp.ok) return false;
+    const manifest = await resp.json();
+    this.manifest = manifest;
+
+    const anchor = wgs84ToThree(
+      manifest.originWgs84.latitude,
+      manifest.originWgs84.longitude,
+      manifest.originWgs84.altitude_m
+    );
+    this.rootGroup.position.set(anchor.x, 0, anchor.z);
+    this.mapAnchorXZ = { x: anchor.x, z: anchor.z };
+
+    this.cells = manifest.cells.map((c) => {
+      const localCenter = new THREE.Vector3(c.centerLocal[0], c.centerLocal[1], c.centerLocal[2]);
+      return {
+        manifest: c,
+        worldCenter: anchor.clone().add(localCenter),
+        overviewNode: null,
+        highGroup: null,
+        state: 'idle',
+        wantHigh: false,
+        lastUsedMs: 0,
+      };
+    });
+
+    this.emitStats();
+    const gltf = await this.loader.loadAsync(`${this.baseUrl}/${manifest.overviewFile}`);
+    this.styleLoadedScene(gltf.scene);
+    this.buildTerrainHeightGrid(gltf.scene);
+    this.overviewGroup = gltf.scene;
+    this.rootGroup.add(gltf.scene);
+
+    for (const cell of this.cells) {
+      cell.overviewNode = gltf.scene.getObjectByName(cell.manifest.id) || null;
+    }
+    this.emitStats();
+    return true;
+  }
+
+  buildTerrainHeightGrid(sceneRoot) {
+    const n = this.gridSize;
+    const grid = new Float32Array(n * n);
+    grid.fill(Infinity);
+    sceneRoot.traverse((obj) => {
+      if (!obj.isMesh) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const hasAerial = mats.some((m) => m && (m.name?.startsWith('aerial_') || m.map));
+      if (!hasAerial) return;
+      const pos = obj.geometry?.attributes?.position;
+      if (!pos) return;
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+        const ix = Math.floor(((vx - this.gridMin) / this.gridSpan) * n);
+        const iz = Math.floor(((vz - this.gridMin) / this.gridSpan) * n);
+        if (ix >= 0 && ix < n && iz >= 0 && iz < n) {
+          const idx = iz * n + ix;
+          if (vy < grid[idx]) grid[idx] = vy;
+        }
+      }
+    });
+    for (let i = 0; i < grid.length; i++) {
+      grid[i] = Number.isFinite(grid[i]) ? Math.max(-5, Math.min(25, grid[i])) : 0;
+    }
+    this.terrainHeightGrid = grid;
+  }
+
+  getGroundElevationAt(worldX, worldZ) {
+    if (!this.terrainHeightGrid || !this.mapAnchorXZ) return 0;
+    const lx = worldX - this.mapAnchorXZ.x;
+    const lz = worldZ - this.mapAnchorXZ.z;
+    const maxCoord = this.gridMin + this.gridSpan;
+    if (lx < this.gridMin || lx > maxCoord || lz < this.gridMin || lz > maxCoord) return 0;
+    const n = this.gridSize;
+    const ix = Math.max(0, Math.min(n - 1, Math.floor(((lx - this.gridMin) / this.gridSpan) * n)));
+    const iz = Math.max(0, Math.min(n - 1, Math.floor(((lz - this.gridMin) / this.gridSpan) * n)));
+    return this.terrainHeightGrid[iz * n + ix];
+  }
+
+  setTheme(theme) {
+    if (this.theme === theme) return;
+    this.theme = theme;
+    this.styleLoadedScene(this.rootGroup);
+  }
+
+  styleLoadedScene(sceneRoot) {
+    sceneRoot.traverse((obj) => {
+      if (!obj.isMesh) return;
+      if (Array.isArray(obj.material)) {
+        obj.material.forEach((m) => applyLodMaterialTheme(m, this.theme, this.maxAnisotropy));
+      } else if (obj.material) {
+        applyLodMaterialTheme(obj.material, this.theme, this.maxAnisotropy);
+      }
+    });
+  }
+
+  update(camera, focusTarget, nowMs) {
+    if (!this.manifest || !this.overviewGroup) return;
+    if (nowMs - this.lastUpdateMs < 180) return;
+    this.lastUpdateMs = nowMs;
+
+    const focusDist = camera.position.distanceTo(focusTarget);
+    const isHighAltitudeOverview = camera.position.y > this.maxOverviewCamY && focusDist > 1500;
+    const eligibleIds = new Set();
+
+    if (!isHighAltitudeOverview) {
+      const scored = [];
+      for (const cell of this.cells) {
+        const distCam = camera.position.distanceTo(cell.worldCenter);
+        const distFocus = focusTarget.distanceTo(cell.worldCenter);
+        if (distCam <= this.camNearRadius || (focusDist <= 1400 && distFocus <= this.focusNearRadius)) {
+          scored.push({ cell, dist: Math.min(distCam, distFocus) });
+        }
+      }
+      scored.sort((a, b) => a.dist - b.dist);
+      for (let i = 0; i < Math.min(this.maxActiveHighCells, scored.length); i++) {
+        eligibleIds.add(scored[i].cell.manifest.id);
+      }
+    }
+
+    let anyChanged = false;
+    const candidates = [];
+    for (const cell of this.cells) {
+      const shouldBeHigh = eligibleIds.has(cell.manifest.id);
+      const dist = Math.min(camera.position.distanceTo(cell.worldCenter), focusTarget.distanceTo(cell.worldCenter));
+      if (shouldBeHigh) cell.lastUsedMs = nowMs;
+      if (cell.wantHigh !== shouldBeHigh) { cell.wantHigh = shouldBeHigh; anyChanged = true; }
+
+      if (shouldBeHigh) {
+        if (cell.state === 'loaded' && cell.highGroup) {
+          if (!cell.highGroup.visible) {
+            cell.highGroup.visible = true;
+            if (cell.overviewNode) cell.overviewNode.visible = false;
+            anyChanged = true;
+          }
+        } else if (cell.state === 'idle') {
+          candidates.push({ cell, dist });
+        }
+      } else if (cell.highGroup && cell.highGroup.visible) {
+        cell.highGroup.visible = false;
+        if (cell.overviewNode) cell.overviewNode.visible = true;
+        anyChanged = true;
+      }
+    }
+
+    if (candidates.length > 0 && this.activeLoads < this.maxConcurrentLoads) {
+      candidates.sort((a, b) => a.dist - b.dist);
+      for (const item of candidates) {
+        if (this.activeLoads >= this.maxConcurrentLoads) break;
+        this.loadHighChunk(item.cell, nowMs);
+        anyChanged = true;
+      }
+    }
+    if (this.evictOldestIfNeeded()) anyChanged = true;
+    if (anyChanged) this.emitStats();
+  }
+
+  loadHighChunk(cell, nowMs) {
+    if (cell.state !== 'idle') return;
+    cell.state = 'loading';
+    cell.lastUsedMs = nowMs;
+    this.activeLoads++;
+    this.loader.loadAsync(`${this.baseUrl}/${cell.manifest.file}`).then((gltf) => {
+      this.activeLoads = Math.max(0, this.activeLoads - 1);
+      this.styleLoadedScene(gltf.scene);
+      cell.highGroup = gltf.scene;
+      cell.state = 'loaded';
+      gltf.scene.visible = cell.wantHigh;
+      this.rootGroup.add(gltf.scene);
+      if (cell.wantHigh && cell.overviewNode) cell.overviewNode.visible = false;
+      this.evictOldestIfNeeded();
+      this.emitStats();
+    }).catch(() => {
+      this.activeLoads = Math.max(0, this.activeLoads - 1);
+      cell.state = 'error';
+      this.emitStats();
+    });
+  }
+
+  evictOldestIfNeeded() {
+    const loaded = this.cells.filter((c) => c.state === 'loaded' && c.highGroup);
+    if (loaded.length <= this.maxCachedHighCells) return false;
+    const evictable = loaded.filter((c) => !c.wantHigh).sort((a, b) => a.lastUsedMs - b.lastUsedMs);
+    let evicted = false, remaining = loaded.length;
+    for (const cell of evictable) {
+      if (remaining <= this.maxCachedHighCells) break;
+      if (cell.highGroup) {
+        this.rootGroup.remove(cell.highGroup);
+        cell.highGroup = null;
+      }
+      if (cell.overviewNode) cell.overviewNode.visible = true;
+      cell.state = 'idle';
+      remaining--;
+      evicted = true;
+    }
+    return evicted;
+  }
+
+  emitStats() {
+    if (!this.onStatsChange) return;
+    const totalCells = this.cells.length;
+    const activeHighCells = this.cells.filter((c) => c.highGroup && c.highGroup.visible).length;
+    const ready = Boolean(this.overviewGroup);
+    const label = !ready
+      ? 'Đang tải bản đồ 3D 20km²...'
+      : activeHighCells > 0
+      ? `3D Thực 20km² (${activeHighCells}/${totalCells} ô HD)`
+      : `3D Thực 20km² (Tổng quan)`;
+    const sig = `${ready}|${activeHighCells}|${this.activeLoads}`;
+    if (sig === this.lastStatsSignature) return;
+    this.lastStatsSignature = sig;
+    this.onStatsChange({ ready, activeHighCells, totalCells, loadingCount: this.activeLoads, modeLabel: label });
+  }
 }

@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Set
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .db_store import Khoi2SQLiteStore
@@ -30,6 +31,23 @@ from .mavlink_bridge import PX4SitlEngine
 
 DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "dashboard.html"
 DANANG_CITY_JS_PATH = Path(__file__).resolve().parent / "danang_city_3d.js"
+
+
+def _resolve_danang_map_dir() -> Optional[Path]:
+    """Locates the shared DaNang 20km2 36-tile LOD 3D map assets (shared with Khối 4)."""
+    env_dir = os.environ.get("DANANG_MAP_DIR", "").strip()
+    candidates = [
+        Path(env_dir) if env_dir else None,
+        Path(__file__).resolve().parents[2] / "utm-3d" / "public" / "models" / "danang_map",
+        Path(__file__).resolve().parent / "data" / "danang_map",
+    ]
+    for cand in candidates:
+        if cand is not None and (cand / "manifest.json").is_file():
+            return cand
+    return None
+
+
+DANANG_MAP_DIR = _resolve_danang_map_dir()
 
 store = Khoi2SQLiteStore()
 engine = PX4SitlEngine()
@@ -53,7 +71,7 @@ class CommandRequest(BaseModel):
     uav_id: str = Field(default="uav-1", description="Mã UAV nhận lệnh (vd: uav-1, uav-2)")
     command_type: str = Field(
         ...,
-        description="Loại lệnh: CHANGE_ALTITUDE | CHANGE_SPEED | CHANGE_HEADING | HOLD_POSITION | RESUME_MISSION | RTL",
+        description="Loại lệnh: CHANGE_ALTITUDE | CHANGE_SPEED | CHANGE_HEADING | COMPOUND | HOLD_POSITION | RESUME_MISSION | RTL | TAKEOFF | LAND",
     )
     parameters: Dict[str, Any] = Field(default_factory=dict)
 
@@ -139,6 +157,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+if DANANG_MAP_DIR is not None:
+    app.mount(
+        "/models/danang_map",
+        StaticFiles(directory=str(DANANG_MAP_DIR)),
+        name="danang_map",
+    )
+
 
 @app.get("/", response_class=HTMLResponse)
 async def get_dashboard() -> HTMLResponse:
@@ -188,6 +213,8 @@ async def get_live_state() -> Dict[str, Any]:
         "ws_client_count": len(connected_ws_clients),
         "environment": {
             "gazebo_world": engine.gazebo_world,
+            "real_lod_map_available": DANANG_MAP_DIR is not None,
+            "map_name": "DaNang_20km2_36Tile_LOD" if DANANG_MAP_DIR is not None else "DaNang_Procedural_Fallback",
             "engine_mode": engine.source_mode,
             "wind_speed_mps": engine.wind_speed_mps,
             "wind_direction_deg": engine.wind_direction_deg,

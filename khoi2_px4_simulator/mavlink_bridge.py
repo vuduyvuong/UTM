@@ -529,9 +529,15 @@ class PX4SitlEngine:
         cmd = command_type.strip().upper()
         now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
+        def _first_present(*keys: str) -> Any:
+            for key in keys:
+                if key in parameters and parameters[key] is not None:
+                    return parameters[key]
+            return None
+
         if cmd in ("CHANGE_ALTITUDE", "ALTITUDE_CHANGE"):
-            target_alt = parameters.get("target_altitude_m") or parameters.get("altitude_m")
-            delta_alt = parameters.get("delta_m")
+            target_alt = _first_present("target_altitude_m", "altitude_m")
+            delta_alt = _first_present("delta_m", "altitude_delta_m")
             if target_alt is not None:
                 new_alt = float(target_alt)
             elif delta_alt is not None:
@@ -551,10 +557,14 @@ class PX4SitlEngine:
             msg = f"PX4 MAV_CMD_DO_CHANGE_ALTITUDE: Đổi độ cao mục tiêu {uav_id} -> {uav.target_altitude_m}m AGL"
 
         elif cmd in ("CHANGE_SPEED", "SPEED_CHANGE"):
-            target_spd = parameters.get("target_speed_mps") or parameters.get("speed_mps")
-            if target_spd is None:
-                return False, "REJECTED_INVALID_PARAMS", {"message": "Thiếu target_speed_mps"}
-            new_spd = float(target_spd)
+            target_spd = _first_present("target_speed_mps", "target_ground_speed_mps", "speed_mps")
+            delta_spd = _first_present("speed_delta_mps", "delta_mps")
+            if target_spd is not None:
+                new_spd = float(target_spd)
+            elif delta_spd is not None:
+                new_spd = uav.target_speed_m_s + float(delta_spd)
+            else:
+                return False, "REJECTED_INVALID_PARAMS", {"message": "Thiếu target_speed_mps hoặc speed_delta_mps"}
             if new_spd < 0.0 or new_spd > 35.0:
                 return (
                     False,
@@ -565,8 +575,8 @@ class PX4SitlEngine:
             msg = f"PX4 MAV_CMD_DO_CHANGE_SPEED: Đổi tốc độ mục tiêu {uav_id} -> {uav.target_speed_m_s} m/s"
 
         elif cmd in ("CHANGE_HEADING", "HEADING_CHANGE"):
-            hdg = parameters.get("target_heading_deg") or parameters.get("heading_deg")
-            delta_hdg = parameters.get("delta_deg")
+            hdg = _first_present("target_heading_deg", "heading_deg")
+            delta_hdg = _first_present("delta_deg", "heading_delta_deg")
             if hdg is not None:
                 new_hdg = float(hdg) % 360.0
             elif delta_hdg is not None:
@@ -576,6 +586,66 @@ class PX4SitlEngine:
             uav.target_heading_deg = round(new_hdg, 1)
             uav.flight_mode = "OFFBOARD.HDG_HOLD"
             msg = f"PX4 MAV_CMD_CONDITION_YAW: Điều chỉnh hướng bay {uav_id} -> {uav.target_heading_deg}°"
+
+        elif cmd in ("COMPOUND", "COMPOUND_MANEUVER", "TACTICAL_COMPOUND"):
+            target_alt = _first_present("target_altitude_m", "altitude_m")
+            delta_alt = _first_present("delta_m", "altitude_delta_m")
+            hdg = _first_present("target_heading_deg", "heading_deg")
+            delta_hdg = _first_present("delta_deg", "heading_delta_deg")
+            target_spd = _first_present("target_speed_mps", "target_ground_speed_mps", "speed_mps")
+            delta_spd = _first_present("speed_delta_mps", "delta_mps")
+
+            new_alt: Optional[float] = None
+            new_hdg: Optional[float] = None
+            new_spd: Optional[float] = None
+
+            if target_alt is not None:
+                new_alt = float(target_alt)
+            elif delta_alt is not None:
+                new_alt = uav.target_altitude_m + float(delta_alt)
+
+            if hdg is not None:
+                new_hdg = float(hdg) % 360.0
+            elif delta_hdg is not None:
+                new_hdg = (uav.heading_deg + float(delta_hdg)) % 360.0
+
+            if target_spd is not None:
+                new_spd = float(target_spd)
+            elif delta_spd is not None:
+                new_spd = uav.target_speed_m_s + float(delta_spd)
+
+            if new_alt is None and new_hdg is None and new_spd is None:
+                return (
+                    False,
+                    "REJECTED_INVALID_PARAMS",
+                    {"message": "Lệnh COMPOUND phải có ít nhất một trục (độ cao, hướng bay hoặc tốc độ)"},
+                )
+            if new_alt is not None and (new_alt < 10.0 or new_alt > 300.0):
+                return (
+                    False,
+                    "REJECTED_OUT_OF_ENVELOPE",
+                    {"message": f"Độ cao yêu cầu {new_alt}m vượt giới hạn an toàn (10m - 300m)"},
+                )
+            if new_spd is not None and (new_spd < 0.0 or new_spd > 35.0):
+                return (
+                    False,
+                    "REJECTED_OUT_OF_ENVELOPE",
+                    {"message": f"Tốc độ {new_spd} m/s vượt giới hạn (0 - 35 m/s)"},
+                )
+
+            applied_parts: List[str] = []
+            if new_alt is not None:
+                uav.target_altitude_m = round(new_alt, 1)
+                applied_parts.append(f"độ cao {uav.target_altitude_m}m")
+            if new_hdg is not None:
+                uav.target_heading_deg = round(new_hdg, 1)
+                applied_parts.append(f"hướng {uav.target_heading_deg}°")
+            if new_spd is not None:
+                uav.target_speed_m_s = round(new_spd, 1)
+                applied_parts.append(f"tốc độ {uav.target_speed_m_s}m/s")
+
+            uav.flight_mode = "OFFBOARD.TACTICAL"
+            msg = f"PX4 TACTICAL COMPOUND ({uav_id}): " + ", ".join(applied_parts)
 
         elif cmd in ("HOLD_POSITION", "LOITER", "HOLD"):
             uav.target_speed_m_s = 0.0

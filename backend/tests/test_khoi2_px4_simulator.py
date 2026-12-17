@@ -103,6 +103,42 @@ def test_khoi2_command_and_flight_plan_api():
         assert "session" in state_data
         assert "live_uavs" in state_data
 
+        # Verify shared 36-tile LOD map manifest is mounted when Khối 4 sibling assets exist
+        if state_data["environment"].get("real_lod_map_available"):
+            mf_res = client.get("/models/danang_map/manifest.json")
+            assert mf_res.status_code == 200
+            assert mf_res.json()["name"] == "DaNang_20km2_36Tile_LOD"
+
+        # Verify COMPOUND tactical command and 0.0 edge values (heading 0° North, hover 0 m/s)
+        comp_res = client.post(
+            "/api/commands",
+            json={
+                "uav_id": "uav-1",
+                "command_type": "COMPOUND",
+                "parameters": {
+                    "target_altitude_m": 125.0,
+                    "target_heading_deg": 0.0,
+                    "target_speed_mps": 9.5,
+                },
+            },
+        )
+        assert comp_res.status_code == 200
+        comp_body = comp_res.json()
+        assert comp_body["accepted"] is True
+        assert "125.0m" in comp_body["feedback"]["message"]
+        assert "0.0°" in comp_body["feedback"]["message"]
+
+        zero_spd_res = client.post(
+            "/api/commands",
+            json={
+                "uav_id": "uav-1",
+                "command_type": "CHANGE_SPEED",
+                "parameters": {"target_speed_mps": 0.0},
+            },
+        )
+        assert zero_spd_res.status_code == 200
+        assert zero_spd_res.json()["accepted"] is True
+
 
 def test_khoi2_out_of_danang_plan_matches_khoi4_mvp_coordinates():
     engine = PX4SitlEngine()

@@ -217,6 +217,7 @@
       <span class="badge badge-green">● 8/8 TIÊU CHÍ</span>
     </div>
     <div class="topbar-badges">
+      <span class="badge badge-green" id="mapLodBadge">🗺️ 3D Map: Đang khởi tạo...</span>
       <span class="badge badge-amber" id="dbCountBadge">SQLite: 0</span>
       <span class="badge badge-green" id="wsClientBadge">Web 3D: 0</span>
     </div>
@@ -236,6 +237,7 @@
         <button class="btn btn-slate" onclick="window.setCameraPreset('overview')">🏙️ Toàn cảnh 3D</button>
         <button class="btn btn-slate" onclick="window.setCameraPreset('dragon')">🐉 Cầu Rồng</button>
         <button class="btn btn-slate" onclick="window.setCameraPreset('songhan')">🌉 Cầu Sông Hàn</button>
+        <button class="btn btn-slate" id="mapThemeBtn" onclick="window.toggleMapTheme()">☀️ Ngày</button>
         <label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:12px;">
           <input type="checkbox" id="followCheckbox" /> Camera bám UAV
         </label>
@@ -343,15 +345,20 @@
   <script type="module">
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-    import { buildDaNangCityEnvironment, wgs84ToThree } from '/danang_city_3d.js';
+    import {
+      buildDaNangCityEnvironment,
+      applyOuterCityTheme,
+      DaNangLodMapStreamer,
+      wgs84ToThree,
+    } from '/danang_city_3d.js';
 
     // Setup Three.js Scene (exact lighting, fog & tone mapping from Khối 4 City3DViewer.tsx)
     const container = document.getElementById('mapContainer');
     const initW = Math.max(600, container.clientWidth || 960);
     const initH = Math.max(400, container.clientHeight || 640);
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#07101f');
-    scene.fog = new THREE.FogExp2('#07101f', 0.00012);
+    scene.background = new THREE.Color('#c8e4f8');
+    scene.fog = new THREE.FogExp2('#c8e4f8', 0.000085);
 
     const camera = new THREE.PerspectiveCamera(50, initW / initH, 2, 24000);
     camera.position.set(-480, 310, 580);
@@ -408,7 +415,8 @@
     resizeObserver.observe(container);
 
     // Atmospheric Lighting (identical to Khối 4 City3DViewer.tsx)
-    scene.add(new THREE.HemisphereLight('#93c5fd', '#0f172a', 0.95));
+    const hemiLight = new THREE.HemisphereLight('#93c5fd', '#0f172a', 0.95);
+    scene.add(hemiLight);
     const sun = new THREE.DirectionalLight('#f8fafc', 1.65);
     sun.position.set(1100, 1750, 750);
     scene.add(sun);
@@ -416,9 +424,83 @@
     rimLight.position.set(-1400, 700, -1100);
     scene.add(rimLight);
 
-    // Build exact 1-to-1 Da Nang 3D Urban Environment (mountains, bridges, roads, parks, trees, vertiports, towers)
-    const cityGroup = buildDaNangCityEnvironment();
-    scene.add(cityGroup);
+    // Build exact 1-to-1 Da Nang 3D Urban Environment + Real 20 km² 36-Tile LOD Map (shared with Khối 4)
+    let currentMapTheme = 'DAYLIGHT';
+    let cityGroup = null;
+    let lodStreamer = null;
+
+    function applySceneTheme(theme) {
+      currentMapTheme = theme;
+      const isDay = theme === 'DAYLIGHT';
+      if (isDay) {
+        scene.background = new THREE.Color('#c8e4f8');
+        scene.fog = new THREE.FogExp2('#c8e4f8', 0.000085);
+        hemiLight.color.set('#f8fafc');
+        hemiLight.groundColor.set('#64748b');
+        hemiLight.intensity = 1.15;
+        sun.color.set('#fffbeb');
+        sun.intensity = 1.65;
+        renderer.toneMappingExposure = 0.96;
+      } else {
+        scene.background = new THREE.Color('#07101f');
+        scene.fog = new THREE.FogExp2('#07101f', 0.00012);
+        hemiLight.color.set('#93c5fd');
+        hemiLight.groundColor.set('#0f172a');
+        hemiLight.intensity = 0.95;
+        sun.color.set('#f8fafc');
+        sun.intensity = 1.65;
+        renderer.toneMappingExposure = 1.15;
+      }
+      if (cityGroup) applyOuterCityTheme(cityGroup, theme);
+      if (lodStreamer) lodStreamer.setTheme(theme);
+      const btn = document.getElementById('mapThemeBtn');
+      if (btn) btn.textContent = isDay ? '☀️ Ngày' : '🌙 Đêm';
+    }
+
+    window.toggleMapTheme = function() {
+      applySceneTheme(currentMapTheme === 'DARK_TACTICAL' ? 'DAYLIGHT' : 'DARK_TACTICAL');
+    };
+
+    async function initSharedDaNangMap() {
+      const badge = document.getElementById('mapLodBadge');
+      let hasRealMap = false;
+      try {
+        const probe = await fetch('/models/danang_map/manifest.json', { method: 'HEAD' });
+        hasRealMap = probe.ok;
+      } catch (e) {
+        hasRealMap = false;
+      }
+
+      cityGroup = buildDaNangCityEnvironment({ useRealLodMap: hasRealMap });
+      scene.add(cityGroup);
+
+      if (hasRealMap) {
+        lodStreamer = new DaNangLodMapStreamer({
+          baseUrl: '/models/danang_map',
+          maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+          initialTheme: currentMapTheme,
+          onStatsChange: (stats) => {
+            if (badge) badge.textContent = `🗺️ ${stats.modeLabel}`;
+          },
+        });
+        cityGroup.add(lodStreamer.rootGroup);
+        try {
+          await lodStreamer.init();
+        } catch (err) {
+          console.warn('[Khối 2 3D] Không tải được GLB 20km², chuyển sang map dự phòng:', err);
+          scene.remove(cityGroup);
+          lodStreamer = null;
+          cityGroup = buildDaNangCityEnvironment({ useRealLodMap: false });
+          scene.add(cityGroup);
+          if (badge) badge.textContent = '🗺️ 3D Fallback';
+        }
+      } else if (badge) {
+        badge.textContent = '🗺️ 3D Dự phòng';
+      }
+      applySceneTheme(currentMapTheme);
+    }
+
+    void initSharedDaNangMap();
 
     // 6. UAV 3D Models, Drop Pillars, Planned 3D Corridors & Trails
     const uavObjects = {};
@@ -727,6 +809,13 @@
           }
         }
 
+        function resolveAglWorldPos(lat, lon, altM) {
+          const p = wgs84ToThree(lat, lon, altM);
+          const gY = lodStreamer ? lodStreamer.getGroundElevationAt(p.x, p.z) : 0;
+          p.y = gY + Math.max(0.8, altM);
+          return p;
+        }
+
         Object.keys(liveUavs).forEach(uid => {
           const pkt = liveUavs[uid];
           const pos = pkt.position || {};
@@ -734,7 +823,7 @@
 
           const entry = ensureUav3D(uid);
           const altM = pos.relative_altitude_m ?? 0;
-          const p3 = wgs84ToThree(pos.latitude, pos.longitude, altM);
+          const p3 = resolveAglWorldPos(pos.latitude, pos.longitude, altM);
           entry.targetPos.copy(p3);
 
           const hdgDeg = pkt.attitude?.heading_deg ?? 0;
@@ -772,13 +861,13 @@
 
           // Update 3D trail
           if (trails[uid] && trails[uid].length > 1) {
-            const pts = trails[uid].map(t => wgs84ToThree(t[0], t[1], t[2]));
+            const pts = trails[uid].map(t => resolveAglWorldPos(t[0], t[1], t[2]));
             entry.trailLine.geometry.setFromPoints(pts);
           }
 
           // Update planned 3D route loop
           if (routes[uid] && routes[uid].length > 1) {
-            const rPts = routes[uid].map(wp => wgs84ToThree(wp.latitude, wp.longitude, wp.altitude_m));
+            const rPts = routes[uid].map(wp => resolveAglWorldPos(wp.latitude, wp.longitude, wp.altitude_m));
             rPts.push(rPts[0]);
             entry.routeLine.geometry.setFromPoints(rPts);
             entry.routeLine.computeLineDistances();
@@ -947,12 +1036,13 @@
         const targetScale = Math.min(8.5, Math.max(2.5, camDist * 0.0075));
         obj.handle.root.scale.setScalar(targetScale);
 
-        // Update drop line & pulsing ground ring
+        // Update drop line & pulsing ground ring snapped to real terrain elevation
+        const groundY = lodStreamer ? lodStreamer.getGroundElevationAt(obj.currentPos.x, obj.currentPos.z) : 0;
         obj.dropLine.geometry.setFromPoints([
           obj.currentPos,
-          new THREE.Vector3(obj.currentPos.x, 1.2, obj.currentPos.z)
+          new THREE.Vector3(obj.currentPos.x, groundY + 0.5, obj.currentPos.z)
         ]);
-        obj.ring.position.set(obj.currentPos.x, 1.3, obj.currentPos.z);
+        obj.ring.position.set(obj.currentPos.x, groundY + 0.7, obj.currentPos.z);
         const ringPulse = 1 + pulse * 0.16;
         obj.ring.scale.set(ringPulse, ringPulse, 1);
 
@@ -983,6 +1073,11 @@
       }
 
       controls.update();
+      if (lodStreamer) {
+        const camGround = lodStreamer.getGroundElevationAt(camera.position.x, camera.position.z);
+        if (camera.position.y < camGround + 12) camera.position.y = camGround + 12;
+        lodStreamer.update(camera, controls.target, now);
+      }
       renderer.render(scene, camera);
     }
 
