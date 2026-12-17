@@ -1,0 +1,6 @@
+# Optional Phase 2 dependencies for Safe-RL training (PPO / SAC / MAPPO)
+-r requirements-dev.txt
+numpy>=1.26,<3
+gymnasium>=1.0,<2
+stable-baselines3>=2.3,<3
+torch>=2.2
