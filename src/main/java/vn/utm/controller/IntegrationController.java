@@ -79,6 +79,7 @@ public class IntegrationController {
 
     @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.OPTIONS})
     @PostMapping("/integration/monitoring-updates")
+    @Transactional
     @Operation(summary = "Nhận tiến độ giám sát từ Khối 4", description = "Tiếp nhận monitoring.progress định kỳ từ Khối 4 (Nhật Anh :3000).")
     public Map<String, Object> receiveMonitoringProgress(@RequestBody Map<String, Object> payload) {
         return monitoringFeedback.recordProgress(payload);

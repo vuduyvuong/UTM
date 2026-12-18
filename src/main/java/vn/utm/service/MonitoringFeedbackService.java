@@ -5,6 +5,7 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /** Thread-safe in-memory store for outbound monitoring updates & tactical decisions from Khối 4 (:3000). */
@@ -15,6 +16,16 @@ public class MonitoringFeedbackService {
     private final ConcurrentLinkedDeque<Map<String, Object>> recentDecisions = new ConcurrentLinkedDeque<>();
     private final AtomicLong progressCount = new AtomicLong(0);
     private final AtomicLong decisionCount = new AtomicLong(0);
+    private final FlightTrajectoryRecallService recallService;
+
+    public MonitoringFeedbackService() {
+        this(null);
+    }
+
+    @Autowired
+    public MonitoringFeedbackService(FlightTrajectoryRecallService recallService) {
+        this.recallService = recallService;
+    }
 
     public Map<String, Object> recordProgress(Map<String, Object> payload) {
         String receivedAt = Instant.now().toString();
@@ -25,6 +36,10 @@ public class MonitoringFeedbackService {
         String flightId = String.valueOf(entry.getOrDefault("flightId", "UNLINKED"));
         latestProgressByKey.put(flightId + ":" + droneId, entry);
         long total = progressCount.incrementAndGet();
+
+        if (recallService != null) {
+            recallService.recordTelemetry(entry);
+        }
 
         Map<String, Object> ack = new LinkedHashMap<>();
         ack.put("status", "ACCEPTED");

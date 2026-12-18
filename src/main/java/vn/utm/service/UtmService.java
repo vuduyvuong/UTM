@@ -27,21 +27,22 @@ public class UtmService {
     private final ObjectMapper mapper;
     private final FlightIntegrationService integration;
     private final Khoi4SyncService sync;
+    private final FlightTrajectoryRecallService recall;
 
     public UtmService(UserAccountRepository users, RoleRepository roles, DroneRepository drones,
                       FlightPlanRepository flights, CrewMemberRepository crewMembers, SystemLogRepository logs,
                       AuthService auth, ObjectMapper mapper, FlightIntegrationService integration) {
-        this(users, roles, drones, flights, crewMembers, logs, auth, mapper, integration, null);
+        this(users, roles, drones, flights, crewMembers, logs, auth, mapper, integration, null, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public UtmService(UserAccountRepository users, RoleRepository roles, DroneRepository drones,
                       FlightPlanRepository flights, CrewMemberRepository crewMembers, SystemLogRepository logs,
                       AuthService auth, ObjectMapper mapper, FlightIntegrationService integration,
-                      Khoi4SyncService sync) {
+                      Khoi4SyncService sync, FlightTrajectoryRecallService recall) {
         this.users = users; this.roles = roles; this.drones = drones;
         this.flights = flights; this.crewMembers = crewMembers; this.logs = logs; this.auth = auth;
-        this.mapper = mapper; this.integration = integration; this.sync = sync;
+        this.mapper = mapper; this.integration = integration; this.sync = sync; this.recall = recall;
     }
 
     private <T extends BaseEntity> T live(T entity) {
@@ -495,6 +496,9 @@ public class UtmService {
         flight.setStatus(next); flight.recordActor(actor.getId()); log(actor, "FLIGHT_STATUS", id + ":" + next);
         if (next == FlightStatus.APPROVED) integration.publish(flight, "flightplan.accepted");
         else if (next == FlightStatus.ACTIVE || next == FlightStatus.COMPLETED) integration.publish(flight, "flightplan.status.changed");
+        if (recall != null && (next == FlightStatus.COMPLETED || next == FlightStatus.CANCELLED)) {
+            recall.flushOnLifecycleTransition(flight.getId(), next);
+        }
         return flight;
     }
 
@@ -514,6 +518,7 @@ public class UtmService {
         flight.recordActor(actor.getId());
         log(actor, "FLIGHT_REVOKE", id.toString());
         integration.publish(flight, "flightplan.cancelled");
+        if (recall != null) recall.flushOnLifecycleTransition(flight.getId(), FlightStatus.CANCELLED);
         return flight;
     }
 
@@ -527,6 +532,7 @@ public class UtmService {
         boolean wasApproved = flight.getStatus() == FlightStatus.APPROVED;
         flight.setStatus(FlightStatus.CANCELLED); flight.recordActor(actor.getId()); log(actor, "FLIGHT_CANCEL", id.toString());
         if (wasApproved) integration.publish(flight, "flightplan.cancelled");
+        if (recall != null) recall.flushOnLifecycleTransition(flight.getId(), FlightStatus.CANCELLED);
         return flight;
     }
 

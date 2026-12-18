@@ -21,11 +21,14 @@ public class FlightController {
     private final UtmService service;
     private final QueryService queries;
     private final AuthService auth;
+    private final FlightTrajectoryRecallService recallService;
 
-    public FlightController(UtmService service, QueryService queries, AuthService auth) {
+    public FlightController(UtmService service, QueryService queries, AuthService auth,
+            FlightTrajectoryRecallService recallService) {
         this.service = service;
         this.queries = queries;
         this.auth = auth;
+        this.recallService = recallService;
     }
 
     @PostMapping("/flights")
@@ -143,5 +146,13 @@ public class FlightController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"utm-flight-history.csv\"")
                 .contentType(MediaType.parseMediaType("text/csv; charset=utf-8"))
                 .body(csv);
+    }
+
+    @GetMapping("/flights/{id}/trajectory-history")
+    @Operation(tags = {
+            "Kế hoạch bay" }, summary = "Xem lịch sử hành trình Recall", description = "Chủ kế hoạch hoặc ADMIN/MANAGER. Trả về quỹ đạo dự kiến, danh sách snapshot theo chu kỳ và tỷ lệ nén RDP.")
+    public Map<String, Object> trajectoryHistory(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
+        FlightPlan flight = service.flight(id, auth.requireAccount(session));
+        return recallService.getHistory(flight);
     }
 }

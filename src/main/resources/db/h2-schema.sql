@@ -126,6 +126,110 @@ CREATE TABLE integration_deliveries (
 );
 CREATE INDEX ix_delivery_status ON integration_deliveries(status, created_at);
 
+CREATE TABLE flight_trajectory_snapshots (
+    id UUID NOT NULL PRIMARY KEY,
+    created_at TIMESTAMP(6) NOT NULL,
+    updated_at TIMESTAMP(6) NOT NULL,
+    created_by UUID NULL,
+    updated_by UUID NULL,
+    deleted_at TIMESTAMP(6) NULL,
+    deleted_by UUID NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    flight_id UUID NOT NULL REFERENCES flight_plans(id),
+    drone_id UUID NOT NULL REFERENCES drones(id),
+    window_index INT NOT NULL,
+    window_start_utc TIMESTAMP(6) NOT NULL,
+    window_end_utc TIMESTAMP(6) NOT NULL,
+    end_latitude DOUBLE PRECISION NULL,
+    end_longitude DOUBLE PRECISION NULL,
+    end_altitude DOUBLE PRECISION NULL,
+    end_heading DOUBLE PRECISION NULL,
+    end_speed DOUBLE PRECISION NULL,
+    events_json CLOB NOT NULL,
+    raw_point_count INT NOT NULL DEFAULT 0,
+    retained_point_count INT NOT NULL DEFAULT 0,
+    flush_reason VARCHAR(30) NOT NULL DEFAULT 'PERIODIC',
+    CONSTRAINT ux_snapshot_flight_window UNIQUE (flight_id, window_index)
+);
+CREATE INDEX ix_snapshot_flight_window ON flight_trajectory_snapshots(flight_id, window_index);
+
+CREATE TABLE geozones (
+    id UUID NOT NULL PRIMARY KEY,
+    created_at TIMESTAMP(6) NOT NULL,
+    updated_at TIMESTAMP(6) NOT NULL,
+    created_by UUID NULL,
+    updated_by UUID NULL,
+    deleted_at TIMESTAMP(6) NULL,
+    deleted_by UUID NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    user_id UUID NULL REFERENCES users(id),
+    code VARCHAR(50) NOT NULL UNIQUE,
+    name VARCHAR(150) NOT NULL,
+    zone_type VARCHAR(30) NOT NULL,
+    category VARCHAR(20) NOT NULL,
+    center_lat DOUBLE PRECISION NOT NULL,
+    center_lng DOUBLE PRECISION NOT NULL,
+    radius_meters DOUBLE PRECISION NOT NULL,
+    min_altitude_m DOUBLE PRECISION NOT NULL,
+    max_altitude_m DOUBLE PRECISION NOT NULL DEFAULT 120.0,
+    effective_from TIMESTAMP(6) NULL,
+    effective_to TIMESTAMP(6) NULL,
+    description VARCHAR(500) NULL
+);
+
+CREATE TABLE safety_configs (
+    id UUID NOT NULL PRIMARY KEY,
+    created_at TIMESTAMP(6) NOT NULL,
+    updated_at TIMESTAMP(6) NOT NULL,
+    created_by UUID NULL,
+    updated_by UUID NULL,
+    deleted_at TIMESTAMP(6) NULL,
+    deleted_by UUID NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    user_id UUID NULL REFERENCES users(id),
+    code VARCHAR(50) NOT NULL UNIQUE,
+    name VARCHAR(150) NOT NULL,
+    horizontal_separation_m DOUBLE PRECISION NOT NULL DEFAULT 50.0,
+    vertical_separation_m DOUBLE PRECISION NOT NULL DEFAULT 20.0,
+    time_buffer_sec INT NOT NULL DEFAULT 60,
+    max_allowed_altitude_m DOUBLE PRECISION NOT NULL DEFAULT 120.0,
+    auto_approve_max_altitude_m DOUBLE PRECISION NOT NULL DEFAULT 50.0,
+    allow_auto_approve_green_zone BOOLEAN NOT NULL DEFAULT TRUE,
+    require_cert_for_restricted BOOLEAN NOT NULL DEFAULT TRUE,
+    description VARCHAR(500) NULL
+);
+
+CREATE TABLE crew_members (
+    id UUID NOT NULL PRIMARY KEY,
+    created_at TIMESTAMP(6) NOT NULL,
+    updated_at TIMESTAMP(6) NOT NULL,
+    created_by UUID NULL,
+    updated_by UUID NULL,
+    deleted_at TIMESTAMP(6) NULL,
+    deleted_by UUID NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    operator_id UUID NOT NULL REFERENCES users(id),
+    full_name VARCHAR(100) NOT NULL,
+    phone VARCHAR(20) NULL,
+    email VARCHAR(100) NULL,
+    identity_number VARCHAR(50) NULL,
+    certificate_code VARCHAR(100) NULL,
+    certificate_type VARCHAR(50) NULL,
+    certificate_expiry DATE NULL,
+    verification_status VARCHAR(20) NULL DEFAULT 'PENDING',
+    verified_at TIMESTAMP(6) NULL,
+    verified_by UUID NULL,
+    verification_note VARCHAR(500) NULL,
+    delete_requested BOOLEAN NULL DEFAULT FALSE,
+    delete_requested_at TIMESTAMP(6) NULL,
+    delete_requested_by UUID NULL,
+    delete_request_reason VARCHAR(500) NULL,
+    restore_requested BOOLEAN NULL DEFAULT FALSE,
+    restore_requested_at TIMESTAMP(6) NULL,
+    restore_requested_by UUID NULL,
+    restore_request_reason VARCHAR(500) NULL
+);
+
 CREATE INDEX ix_drones_owner ON drones(owner_id, is_active);
 CREATE UNIQUE INDEX ux_users_tax_code ON users(tax_code);
 CREATE INDEX ix_flights_operator ON flight_plans(operator_id, is_active, created_at);
@@ -133,5 +237,8 @@ CREATE INDEX ix_flights_drone ON flight_plans(drone_id, status);
 CREATE INDEX ix_flights_status ON flight_plans(status, is_active);
 CREATE INDEX ix_logs_user ON system_logs(user_id, created_at);
 CREATE INDEX ix_logs_action ON system_logs(action_type, created_at);
+CREATE INDEX ix_geozones_active ON geozones(is_active, zone_type, category);
+CREATE INDEX ix_safety_configs_active ON safety_configs(is_active, code);
+CREATE INDEX ix_crew_operator ON crew_members(operator_id, is_active);
 
 CREATE TABLE IF NOT EXISTS utm_migrations (migration_id VARCHAR(100) PRIMARY KEY, applied_at TIMESTAMP NOT NULL);
