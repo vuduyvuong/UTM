@@ -249,14 +249,20 @@ export interface MonitoringFeed {
     }
   }>
   recentDecisions?: Array<{
+    decisionId?: string
     timestampUtc?: string
     receivedAtUtc?: string
     droneId: string
     flightId?: string
+    flightStatus?: string
     actionType?: string
     decisionStatus?: string
     instructionSummary?: string
     reason?: string
+    handlingStatus?: string
+    handledBy?: string
+    handledAtUtc?: string
+    handlingNote?: string
   }>
   totalProgressReceived?: number
   totalDecisionsReceived?: number

@@ -8,6 +8,8 @@ import vn.utm.common.enums.FlightStatus;
 import vn.utm.common.enums.RegistrationStatus;
 import vn.utm.common.enums.VerificationStatus;
 import vn.utm.dto.request.*;
+import vn.utm.integration.FlightIntegrationService;
+import vn.utm.integration.Khoi4SyncService;
 import vn.utm.model.*;
 import vn.utm.repository.*;
 import java.time.*;
@@ -28,21 +30,25 @@ public class UtmService {
     private final FlightIntegrationService integration;
     private final Khoi4SyncService sync;
     private final FlightTrajectoryRecallService recall;
+    private final SafetyConfigRepository safetyConfigs;
+    private final GeozoneRepository geozones;
 
     public UtmService(UserAccountRepository users, RoleRepository roles, DroneRepository drones,
                       FlightPlanRepository flights, CrewMemberRepository crewMembers, SystemLogRepository logs,
                       AuthService auth, ObjectMapper mapper, FlightIntegrationService integration) {
-        this(users, roles, drones, flights, crewMembers, logs, auth, mapper, integration, null, null);
+        this(users, roles, drones, flights, crewMembers, logs, auth, mapper, integration, null, null, null, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public UtmService(UserAccountRepository users, RoleRepository roles, DroneRepository drones,
                       FlightPlanRepository flights, CrewMemberRepository crewMembers, SystemLogRepository logs,
                       AuthService auth, ObjectMapper mapper, FlightIntegrationService integration,
-                      Khoi4SyncService sync, FlightTrajectoryRecallService recall) {
+                      Khoi4SyncService sync, FlightTrajectoryRecallService recall,
+                      SafetyConfigRepository safetyConfigs, GeozoneRepository geozones) {
         this.users = users; this.roles = roles; this.drones = drones;
         this.flights = flights; this.crewMembers = crewMembers; this.logs = logs; this.auth = auth;
         this.mapper = mapper; this.integration = integration; this.sync = sync; this.recall = recall;
+        this.safetyConfigs = safetyConfigs; this.geozones = geozones;
     }
 
     private <T extends BaseEntity> T live(T entity) {
@@ -352,7 +358,9 @@ public class UtmService {
     public FlightPlan createFlight(FlightRequestDto request, UserAccount actor) {
         auth.requireOperator(actor);
         validateTrajectory(request);
-        return saveFlight(request, actor, UUID.randomUUID(), 1);
+        FlightPlan flight = saveFlight(request, actor, UUID.randomUUID(), 1);
+        tryAutoApproveSingleFlight(flight, actor);
+        return flight;
     }
 
     public List<FlightPlan> createFlightBatch(BatchFlightRequest request, UserAccount actor) {
@@ -372,6 +380,9 @@ public class UtmService {
                     request.trajectoryJson(), request.departureName(), request.destinationName(),
                     request.crewMemberId(), request.certificateCode()),
                     actor, submissionId, ids.size()));
+        }
+        if (result.size() == 1) {
+            tryAutoApproveSingleFlight(result.getFirst(), actor);
         }
         return result;
     }
@@ -456,6 +467,106 @@ public class UtmService {
         } catch (java.io.IOException | DateTimeParseException exception) {
             throw new IllegalArgumentException("Quỹ đạo JSON hoặc thời gian waypoint không hợp lệ");
         }
+    }
+
+    /**
+     * Tự động duyệt kế hoạch đơn lẻ nếu đạt ngưỡng an toàn (độ cao <= autoApproveMaxAltitudeM)
+     * và nằm hoàn toàn trong Vùng xanh (không giao cắt với bất kỳ Geozone đang hiệu lực nào).
+     */
+    private void tryAutoApproveSingleFlight(FlightPlan flight, UserAccount actor) {
+        if (safetyConfigs == null || geozones == null) return;
+        Optional<SafetyConfig> configOpt = safetyConfigs.findAllByActiveTrueAndDeletedAtIsNullOrderByCreatedAtAsc()
+                .stream().findFirst();
+        if (configOpt.isEmpty()) return;
+
+        SafetyConfig config = configOpt.get();
+        if (!config.isAllowAutoApproveGreenZone()) return;
+
+        List<double[]> waypoints = parseWaypoints(flight.getTrajectoryJson());
+        if (waypoints.size() < 2) return;
+
+        double autoMaxAlt = config.getAutoApproveMaxAltitudeM();
+        for (double[] wp : waypoints) {
+            if (wp[2] > autoMaxAlt) return;
+        }
+
+        List<Geozone> activeZones = geozones.findAllByActiveTrueAndDeletedAtIsNull();
+        for (Geozone zone : activeZones) {
+            if (!isZoneEffectiveForFlight(zone, flight.getStartTime(), flight.getEndTime())) continue;
+            if (intersectsGeozone(waypoints, zone)) return;
+        }
+
+        flight.setStatus(FlightStatus.APPROVED);
+        flight.setReviewedAt(Instant.now());
+        flight.setReviewedBy(null);
+        flight.setReviewNote(String.format(Locale.ROOT,
+                "[Tự động duyệt] Đạt ngưỡng an toàn vùng xanh (độ cao <= %.1f m AGL)", autoMaxAlt));
+        flight.recordActor(actor.getId());
+        log(actor, "FLIGHT_AUTO_APPROVE", flight.getId() + ":autoMaxAlt=" + autoMaxAlt);
+        integration.publish(flight, "flightplan.accepted");
+    }
+
+    private List<double[]> parseWaypoints(String trajectoryJson) {
+        try {
+            JsonNode points = mapper.readTree(trajectoryJson);
+            if (points == null || !points.isArray()) return List.of();
+            List<double[]> result = new ArrayList<>(points.size());
+            for (JsonNode p : points) {
+                result.add(new double[]{
+                        p.path("latitude").asDouble(),
+                        p.path("longitude").asDouble(),
+                        p.path("altitude").asDouble()
+                });
+            }
+            return result;
+        } catch (java.io.IOException e) {
+            return List.of();
+        }
+    }
+
+    private static boolean isZoneEffectiveForFlight(Geozone zone, Instant flightStart, Instant flightEnd) {
+        if (zone.getEffectiveFrom() != null && !flightEnd.isAfter(zone.getEffectiveFrom())) return false;
+        if (zone.getEffectiveTo() != null && !flightStart.isBefore(zone.getEffectiveTo())) return false;
+        return true;
+    }
+
+    private static boolean intersectsGeozone(List<double[]> waypoints, Geozone zone) {
+        double zoneMinAlt = Math.min(zone.getMinAltitudeM(), zone.getMaxAltitudeM());
+        double zoneMaxAlt = Math.max(zone.getMinAltitudeM(), zone.getMaxAltitudeM());
+        double refLat = zone.getCenterLat();
+        double refLon = zone.getCenterLng();
+        double radius = zone.getRadiusMeters();
+
+        for (int i = 0; i < waypoints.size() - 1; i++) {
+            double[] a = waypoints.get(i);
+            double[] b = waypoints.get(i + 1);
+            double segMinAlt = Math.min(a[2], b[2]);
+            double segMaxAlt = Math.max(a[2], b[2]);
+            if (segMaxAlt < zoneMinAlt || segMinAlt > zoneMaxAlt) continue;
+
+            double[] aXy = toLocalMeters(a[0], a[1], refLat, refLon);
+            double[] bXy = toLocalMeters(b[0], b[1], refLat, refLon);
+            if (segmentDistanceToOriginMeters(aXy, bXy) <= radius) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static double[] toLocalMeters(double lat, double lon, double refLat, double refLon) {
+        final double earthRadiusM = 6_371_000.0;
+        double x = Math.toRadians(lon - refLon) * earthRadiusM * Math.cos(Math.toRadians(refLat));
+        double y = Math.toRadians(lat - refLat) * earthRadiusM;
+        return new double[]{x, y};
+    }
+
+    private static double segmentDistanceToOriginMeters(double[] a, double[] b) {
+        double dx = b[0] - a[0];
+        double dy = b[1] - a[1];
+        double lenSq = dx * dx + dy * dy;
+        if (lenSq == 0.0) return Math.hypot(a[0], a[1]);
+        double t = Math.max(0.0, Math.min(1.0, (-a[0] * dx - a[1] * dy) / lenSq));
+        return Math.hypot(a[0] + t * dx, a[1] + t * dy);
     }
 
     public FlightPlan status(UUID id, FlightStatus next, UserAccount actor) {

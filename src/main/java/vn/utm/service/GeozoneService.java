@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.utm.dto.request.GeozoneRequest;
 import vn.utm.dto.response.PageResponse;
+import vn.utm.integration.Khoi4SyncService;
 import vn.utm.model.*;
 import vn.utm.repository.*;
 

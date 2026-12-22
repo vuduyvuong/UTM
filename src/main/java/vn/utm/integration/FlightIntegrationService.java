@@ -1,4 +1,4 @@
-package vn.utm.service;
+package vn.utm.integration;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.*;
@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.utm.common.enums.*;
 import vn.utm.model.*;
 import vn.utm.repository.*;
+import vn.utm.service.AuthService;
 
 /** Durable handoff preparation. Mock delivery does not start or control a UAV. */
 @Service

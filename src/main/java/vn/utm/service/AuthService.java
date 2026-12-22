@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import vn.utm.dto.request.*;
 import vn.utm.common.enums.AccountType;
+import vn.utm.exception.AuthRequiredException;
 import vn.utm.model.*;
 import vn.utm.repository.*;
 import java.nio.charset.StandardCharsets;

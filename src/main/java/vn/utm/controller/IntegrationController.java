@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import vn.utm.common.enums.FlightStatus;
 import vn.utm.dto.response.IntegrationDeliveryResponse;
+import vn.utm.integration.*;
 import vn.utm.model.*;
 import vn.utm.repository.*;
 import vn.utm.service.*;
@@ -87,9 +88,22 @@ public class IntegrationController {
 
     @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.OPTIONS})
     @PostMapping("/integration/monitoring-decisions")
-    @Operation(summary = "Nhận quyết định điều phối từ Khối 4", description = "Tiếp nhận monitoring.decision từ Khối 4 (Nhật Anh :3000).")
+    @Transactional
+    @Operation(summary = "Nhận quyết định điều phối từ Khối 4", description = "Tiếp nhận monitoring.decision từ Khối 4 (Nhật Anh :3000), liên kết với FlightPlan và ghi SystemLog.")
     public Map<String, Object> receiveMonitoringDecision(@RequestBody Map<String, Object> payload) {
         return monitoringFeedback.recordDecision(payload);
+    }
+
+    @PostMapping("/integration/monitoring-decisions/{decisionId}/action")
+    @Transactional
+    @Operation(summary = "Xử lý quyết định điều phối từ Khối 4", description = "OPERATOR chủ kế hoạch chấp nhận điều phối (ACCEPT); ADMIN thu hồi phép bay khẩn cấp (REVOKE).")
+    public Map<String, Object> actOnMonitoringDecision(
+            @PathVariable String decisionId,
+            @RequestBody Map<String, String> body,
+            @Parameter(hidden = true) HttpSession session) {
+        String action = body == null ? null : body.get("action");
+        String note = body == null ? null : body.get("note");
+        return monitoringFeedback.handleDecisionAction(decisionId, action, note, auth.requireAccount(session));
     }
 
     @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.OPTIONS})

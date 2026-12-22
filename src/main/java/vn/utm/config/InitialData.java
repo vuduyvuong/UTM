@@ -1,4 +1,4 @@
-package vn.utm.service;
+package vn.utm.config;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import vn.utm.model.*;
 import vn.utm.repository.*;
+import vn.utm.service.AuthService;
 
 @Component
 @org.springframework.core.annotation.Order(100)

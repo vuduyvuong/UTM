@@ -4,7 +4,6 @@ import org.springframework.http.*;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.*;
 import java.util.*;
-import vn.utm.service.AuthRequiredException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {

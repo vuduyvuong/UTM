@@ -424,8 +424,12 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
       setWaypoints([emptyWaypoint(), emptyWaypoint()])
       setPage(0)
       setStatusFilter('PENDING,APPROVED')
+      const approvedCount = created.filter((f) => f.status === 'APPROVED').length
       toast.add({
-        title: `Đã gửi ${created.length} kế hoạch chờ duyệt.`,
+        title:
+          approvedCount > 0
+            ? `Đã tự động duyệt ${approvedCount} kế hoạch (vùng xanh <= 50m).`
+            : `Đã gửi ${created.length} kế hoạch chờ duyệt.`,
         type: 'success',
       })
       await load()
@@ -1205,7 +1209,13 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                       }}
                     >
                       <SelectTrigger className="w-full">
-                        <SelectValue />
+                        <SelectValue>
+                          {(() => {
+                            const selected = myCrew.find((m) => m.id === crewMemberId)
+                            if (!selected) return 'Không chọn phi công'
+                            return `${selected.fullName}${selected.certificateCode ? ` (${selected.certificateCode})` : ''}`
+                          })()}
+                        </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>

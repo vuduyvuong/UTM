@@ -1,4 +1,4 @@
-package vn.utm.service;
+package vn.utm.config;
 
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;

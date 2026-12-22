@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Radio, RefreshCw } from 'lucide-react'
+import { Ban, CheckCircle2, Radio, RefreshCw } from 'lucide-react'
 import { allPages, api, formatTime } from '@/lib/api'
 import type { Drone, MonitoringFeed, UserAccount } from '@/types/utm'
 import { Badge } from '@/components/ui/badge'
@@ -13,17 +13,28 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { IconAction } from '@/components/common/IconAction'
+import { PromptDialog } from '@/components/common/PromptDialog'
 import { StatusBadge } from '@/components/common/StatusBadge'
+import { toast } from '@/components/ui/toast'
 
 interface MonitoringPageProps {
   me: UserAccount
 }
 
+const HANDLING_LABELS: Record<string, { status: string; label: string }> = {
+  PENDING_ACTION: { status: 'PENDING', label: 'Chờ xử lý' },
+  OPERATOR_ACCEPTED: { status: 'APPROVED', label: 'Operator đã chấp nhận' },
+  ADMIN_INTERVENED: { status: 'COMPLETED', label: 'Admin đã can thiệp' },
+}
+
 export function MonitoringPage({ me }: MonitoringPageProps) {
   const isOperator = me.role === 'OPERATOR'
+  const isAdmin = me.role === 'ADMIN'
   const [feed, setFeed] = React.useState<MonitoringFeed | null>(null)
   const [statusError, setStatusError] = React.useState('')
   const [mySerials, setMySerials] = React.useState<Set<string>>(() => new Set())
+  const [busyDecisionId, setBusyDecisionId] = React.useState<string | null>(null)
+  const [revokeTarget, setRevokeTarget] = React.useState<{ decisionId: string; label: string } | null>(null)
 
   React.useEffect(() => {
     if (!isOperator) return
@@ -52,6 +63,36 @@ export function MonitoringPage({ me }: MonitoringPageProps) {
   const decisions = Array.isArray(feed?.recentDecisions) ? feed.recentDecisions : []
   const totalProg = feed?.totalProgressReceived ?? 0
   const totalDec = feed?.totalDecisionsReceived ?? 0
+
+  async function handleDecisionAction(
+    decisionId: string,
+    action: 'ACCEPT' | 'REVOKE',
+    note?: string,
+  ) {
+    setBusyDecisionId(decisionId)
+    try {
+      await api(`/integration/monitoring-decisions/${encodeURIComponent(decisionId)}/action`, 'POST', {
+        action,
+        note: note || '',
+      })
+      toast.add({
+        title:
+          action === 'ACCEPT'
+            ? 'Đã chấp nhận lệnh điều phối.'
+            : 'Đã thu hồi phép bay & gửi lệnh hủy sang Khối 2/Khối 4.',
+        type: 'success',
+      })
+      await loadFeed()
+    } catch (err) {
+      toast.add({
+        title: 'Không thực hiện được thao tác',
+        description: err instanceof Error ? err.message : undefined,
+        type: 'error',
+      })
+    } finally {
+      setBusyDecisionId(null)
+    }
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -203,51 +244,120 @@ export function MonitoringPage({ me }: MonitoringPageProps) {
                     <TableHead>Thời gian</TableHead>
                     <TableHead>UAV / Mã kế hoạch</TableHead>
                     <TableHead>Loại lệnh</TableHead>
-                    <TableHead>Nội dung điều phối</TableHead>
-                    <TableHead>Lý do</TableHead>
+                    <TableHead>Nội dung &amp; Lý do</TableHead>
+                    <TableHead>Xử lý trên Khối 1</TableHead>
+                    <TableHead className="text-right">Thao tác</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {decisions.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="h-20 text-center text-muted-foreground">
+                      <TableCell colSpan={6} className="h-20 text-center text-muted-foreground">
                         Chưa có quyết định điều phối nào.
                       </TableCell>
                     </TableRow>
                   ) : (
-                    decisions.map((dec, idx) => (
-                      <TableRow key={idx}>
-                        <TableCell className="text-xs tabular-nums">
-                          {formatTime(dec.timestampUtc || dec.receivedAtUtc || new Date().toISOString())}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col gap-0.5">
-                            <span className="font-medium">{dec.droneId}</span>
-                            <span className="text-xs text-muted-foreground">
-                              KH: {dec.flightId || 'UNLINKED'}
-                            </span>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col gap-0.5">
-                            <StatusBadge
-                              status="APPROVED"
-                              label={dec.actionType || 'DECISION'}
-                              className="w-fit"
-                            />
-                            {dec.decisionStatus && (
+                    decisions.map((dec, idx) => {
+                      const handling = HANDLING_LABELS[dec.handlingStatus || 'PENDING_ACTION'] || {
+                        status: 'PENDING',
+                        label: dec.handlingStatus || 'Chờ xử lý',
+                      }
+                      const linked = Boolean(dec.flightId && dec.flightId !== 'UNLINKED' && dec.flightStatus)
+                      const isMutableFlight = dec.flightStatus === 'APPROVED' || dec.flightStatus === 'ACTIVE'
+                      const canAccept = Boolean(
+                        dec.decisionId &&
+                          linked &&
+                          isOperator &&
+                          isMutableFlight &&
+                          (dec.handlingStatus || 'PENDING_ACTION') === 'PENDING_ACTION',
+                      )
+                      const canAdminRevoke = Boolean(dec.decisionId && linked && isAdmin && isMutableFlight)
+                      const busy = busyDecisionId === dec.decisionId
+
+                      return (
+                        <TableRow key={dec.decisionId || idx}>
+                          <TableCell className="text-xs tabular-nums">
+                            {formatTime(dec.timestampUtc || dec.receivedAtUtc || new Date().toISOString())}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-col gap-1">
+                              <span className="font-medium">{dec.droneId}</span>
                               <span className="text-xs text-muted-foreground">
-                                {dec.decisionStatus}
+                                KH: {dec.flightId || 'UNLINKED'}
                               </span>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-sm">{dec.instructionSummary || '—'}</TableCell>
-                        <TableCell className="text-sm text-muted-foreground">
-                          {dec.reason || '—'}
-                        </TableCell>
-                      </TableRow>
-                    ))
+                              {dec.flightStatus && (
+                                <StatusBadge status={dec.flightStatus} label={dec.flightStatus} className="w-fit" />
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-col gap-0.5">
+                              <StatusBadge
+                                status="APPROVED"
+                                label={dec.actionType || 'DECISION'}
+                                className="w-fit"
+                              />
+                              {dec.decisionStatus && (
+                                <span className="text-xs text-muted-foreground">{dec.decisionStatus}</span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-sm">
+                            <div className="flex flex-col gap-0.5">
+                              <span>{dec.instructionSummary || '—'}</span>
+                              {dec.reason && (
+                                <span className="text-xs text-muted-foreground">{dec.reason}</span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-col gap-0.5">
+                              <StatusBadge status={handling.status} label={handling.label} className="w-fit" />
+                              {dec.handledBy && (
+                                <span className="text-xs text-muted-foreground">
+                                  Bởi: {dec.handledBy}
+                                </span>
+                              )}
+                              {dec.handlingNote && (
+                                <span className="text-xs text-muted-foreground">{dec.handlingNote}</span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex justify-end gap-1">
+                              {canAccept && dec.decisionId && (
+                                <IconAction
+                                  label="Chấp nhận điều phối"
+                                  variant="outline"
+                                  disabled={busy}
+                                  onClick={() => void handleDecisionAction(dec.decisionId!, 'ACCEPT')}
+                                >
+                                  <CheckCircle2 className="text-emerald-600" />
+                                </IconAction>
+                              )}
+                              {canAdminRevoke && dec.decisionId && (
+                                <IconAction
+                                  label="Thu hồi phép bay khẩn cấp"
+                                  variant="outline"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    setRevokeTarget({
+                                      decisionId: dec.decisionId!,
+                                      label: `${dec.droneId} (${dec.actionType || 'DECISION'})`,
+                                    })
+                                  }
+                                >
+                                  <Ban className="text-destructive" />
+                                </IconAction>
+                              )}
+                              {!canAccept && !canAdminRevoke && (
+                                <span className="text-xs text-muted-foreground">—</span>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })
                   )}
                 </TableBody>
               </Table>
@@ -255,6 +365,28 @@ export function MonitoringPage({ me }: MonitoringPageProps) {
           </div>
         </CardContent>
       </Card>
+
+      <PromptDialog
+        open={Boolean(revokeTarget)}
+        onOpenChange={(open) => !open && setRevokeTarget(null)}
+        title="Thu hồi phép bay theo điều phối Khối 4"
+        description={
+          revokeTarget
+            ? `Nhập lý do thu hồi phép bay cho ${revokeTarget.label}. Hệ thống sẽ hủy kế hoạch và gửi lệnh sang Khối 2 & Khối 4.`
+            : ''
+        }
+        fieldLabel="Lý do thu hồi phép bay"
+        placeholder="Ví dụ: Vi phạm hành lang bay / Yêu cầu hạ cánh khẩn cấp từ Khối 4"
+        required
+        destructive
+        confirmLabel="Xác nhận thu hồi"
+        onSubmit={async (reason) => {
+          if (!revokeTarget) return
+          const targetId = revokeTarget.decisionId
+          setRevokeTarget(null)
+          await handleDecisionAction(targetId, 'REVOKE', reason)
+        }}
+      />
     </div>
   )
 }

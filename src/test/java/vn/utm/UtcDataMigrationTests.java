@@ -2,7 +2,7 @@ package vn.utm;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import vn.utm.service.UtcDataMigration;
+import vn.utm.config.UtcDataMigration;
 import static org.junit.jupiter.api.Assertions.*;
 
 @org.junit.jupiter.api.extension.ExtendWith(org.springframework.boot.test.system.OutputCaptureExtension.class)

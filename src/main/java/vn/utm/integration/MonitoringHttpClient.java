@@ -1,4 +1,4 @@
-package vn.utm.service;
+package vn.utm.integration;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
