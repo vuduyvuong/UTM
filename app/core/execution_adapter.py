@@ -126,12 +126,15 @@ class HttpCommandExecutionAdapter(ITacticalExecutionAdapter):
             "HEADING_CHANGE": "CHANGE_HEADING",
             "SPEED_CHANGE": "CHANGE_SPEED",
             "COMPOUND": "COMPOUND",
+            "RESUME_MISSION": "RESUME_MISSION",
         }
         command_type = command_type_map.get(action_type, "COMPOUND")
 
         params: Dict[str, Any] = {"source": "KHOI5_TACTICAL_ENGINE"}
         if command_id:
             params["command_id"] = command_id
+        if command_payload.get("reason"):
+            params["reason"] = str(command_payload["reason"])
 
         if command_payload.get("target_altitude_m") is not None:
             params["target_altitude_m"] = float(command_payload["target_altitude_m"])

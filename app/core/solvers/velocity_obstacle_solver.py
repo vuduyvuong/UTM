@@ -12,6 +12,17 @@ The solver searches the kinematically admissible 3D velocity space outside U_j V
 
 Every selected optimal velocity vector is translated back into a standard tactical
 ResolutionAdjustment and independently audited by the SafetyShield.
+
+Performance (exact-result optimizations, no change to the selected maneuvers):
+  1. Candidates are scored FIRST (cost does not depend on collision checks) and sorted by cost.
+     Only the cheapest collision-free candidate per action type is kept, so evaluation stops
+     as soon as one is found for each action type (instead of testing all ~300 candidates).
+  2. Far-neighbor culling: a neighbor that can never come within the horizontal threshold during
+     the look-ahead window (given the max candidate speed) is skipped entirely.
+  3. Nearest-threat-first ordering with move-to-front: the neighbor that rejected the previous
+     candidate is tested first, so most rejected candidates exit after 1-2 CPA evaluations.
+  4. NFZ culling: zones out of reach (distance or altitude band) are dropped once per target and a
+     cheap bounding-box pre-check guards the expensive polygon-distance test.
 """
 
 import math
@@ -24,7 +35,9 @@ from app.core.spatial_math import (
     calculate_cylindrical_cpa,
     check_nfz_breach,
     enu_to_speed_heading,
+    geo_to_local_enu_m,
     local_enu_to_geo,
+    point_to_polygon_distance_m,
     velocity_to_enu_mps,
 )
 from app.core.trajectory_predictor import TrajectoryPredictor
@@ -39,6 +52,32 @@ from app.models.schemas import (
     VelocityVector3D,
 )
 
+# Safety slack (metres) added to geometric culling bounds: covers the small difference between
+# the local ENU origins used by culling and by calculate_cylindrical_cpa (mid-point of the pair).
+_CULL_SLACK_M = 10.0
+_NFZ_SAMPLE_START_S = 1.5
+_NFZ_SAMPLE_STEP_S = 2.5
+_NFZ_ALT_RAMP_S = 8.0
+_METERS_PER_DEG_LAT = 111_320.0
+
+
+class _ZoneInfo:
+    """Pre-computed NFZ data for one target UAV (bbox in degrees inflated by the check margin)."""
+
+    __slots__ = ("zone", "lon_min", "lon_max", "lat_min", "lat_max")
+
+    def __init__(self, zone: RestrictedZonePayload, margin_m: float):
+        lons = [p[0] for p in zone.polygon]
+        lats = [p[1] for p in zone.polygon]
+        mid_lat = (min(lats) + max(lats)) / 2.0
+        lat_pad = (margin_m * 1.2 + 5.0) / _METERS_PER_DEG_LAT
+        lon_pad = lat_pad / max(0.05, math.cos(math.radians(mid_lat)))
+        self.zone = zone
+        self.lon_min = min(lons) - lon_pad
+        self.lon_max = max(lons) + lon_pad
+        self.lat_min = min(lats) - lat_pad
+        self.lat_max = max(lats) + lat_pad
+
 
 class VelocityObstacle3DSolver(ITacticalSolver):
     name = "velocity_obstacle"
@@ -47,6 +86,120 @@ class VelocityObstacle3DSolver(ITacticalSolver):
     def __init__(self, safety_margin_scale: float = 1.15, vertical_cost_weight: float = 0.25):
         self.safety_margin_scale = safety_margin_scale
         self.vertical_cost_weight = vertical_cost_weight
+
+    # ------------------------------------------------------------------ pruning helpers
+    @staticmethod
+    def _cull_neighbors(
+        target: ObservedUAVStatePayload,
+        uav_states: Dict[str, ObservedUAVStatePayload],
+        h_eff: float,
+        lookahead_s: float,
+        max_cand_speed: float,
+    ) -> List[ObservedUAVStatePayload]:
+        """
+        Keeps only neighbors that can possibly enter the horizontal protection radius during the
+        look-ahead window for ANY candidate speed <= max_cand_speed. Nearest first.
+        """
+        kept: List[Tuple[float, ObservedUAVStatePayload]] = []
+        t_lat = target.position.latitude
+        t_lon = target.position.longitude
+        for uid, other in uav_states.items():
+            if uid == target.uav_id or other.freshness in ("LOST", "INVALID"):
+                continue
+            ox, oy = geo_to_local_enu_m(t_lat, t_lon, other.position.latitude, other.position.longitude)
+            d0 = math.hypot(ox, oy)
+            closing = max_cand_speed + other.velocity.ground_speed_mps
+            if d0 - closing * lookahead_s > h_eff + _CULL_SLACK_M + 0.02 * d0:
+                continue  # can never get within h_eff -> no cylindrical conflict possible
+            kept.append((d0, other))
+        kept.sort(key=lambda pair: pair[0])
+        return [pair[1] for pair in kept]
+
+    @staticmethod
+    def _cull_zones(
+        target: ObservedUAVStatePayload,
+        restricted_zones: Optional[List[RestrictedZonePayload]],
+        reach_m: float,
+        margin_m: float,
+        alt_lo: float,
+        alt_hi: float,
+    ) -> List[_ZoneInfo]:
+        """Keeps only zones reachable (horizontally and in altitude band) from the target UAV."""
+        if not restricted_zones:
+            return []
+        infos: List[_ZoneInfo] = []
+        for zone in restricted_zones:
+            if not zone.active or len(zone.polygon) < 3:
+                continue
+            if zone.max_altitude_m < alt_lo or zone.min_altitude_m > alt_hi:
+                continue
+            dist = point_to_polygon_distance_m(target.position.latitude, target.position.longitude, zone.polygon)
+            if dist > reach_m + margin_m + _CULL_SLACK_M:
+                continue
+            infos.append(_ZoneInfo(zone, margin_m))
+        return infos
+
+    # ------------------------------------------------------------------ collision test
+    def _collision_free(
+        self,
+        target: ObservedUAVStatePayload,
+        cand_speed: float,
+        cand_hdg: float,
+        cand_target_alt: float,
+        neighbors: List[ObservedUAVStatePayload],
+        zone_infos: List[_ZoneInfo],
+        h_eff: float,
+        v_eff: float,
+        lookahead_s: float,
+        nfz_buf: float,
+    ) -> bool:
+        cand_pos = GeoPosition3D(
+            latitude=target.position.latitude,
+            longitude=target.position.longitude,
+            altitude_m=cand_target_alt,
+            altitude_reference=target.position.altitude_reference,
+        )
+        cand_vel = VelocityVector3D(
+            ground_speed_mps=cand_speed,
+            heading_deg=cand_hdg,
+            vertical_speed_mps=0.0,
+        )
+
+        # 1. Neighbor velocity obstacles (nearest first; rejecting neighbor moves to the front)
+        for idx, other in enumerate(neighbors):
+            res = calculate_cylindrical_cpa(
+                pos_a=cand_pos,
+                vel_a=cand_vel,
+                pos_b=other.position,
+                vel_b=other.velocity,
+                horizontal_threshold_m=h_eff,
+                vertical_threshold_m=v_eff,
+                max_lookahead_seconds=lookahead_s,
+            )
+            if res.has_cylindrical_conflict:
+                if idx > 0:
+                    neighbors.insert(0, neighbors.pop(idx))
+                return False
+
+        # 2. Ray-sampling against reachable NFZ polygons with geometric clearance margin
+        if zone_infos:
+            ve, vn = velocity_to_enu_mps(cand_speed, cand_hdg)
+            start_alt = target.position.altitude_m
+            nfz_margin = max(25.0, nfz_buf * 2.0)
+            t_lat0 = target.position.latitude
+            t_lon0 = target.position.longitude
+            t = _NFZ_SAMPLE_START_S
+            while t <= lookahead_s + 1e-6:
+                lat, lon = local_enu_to_geo(t_lat0, t_lon0, ve * t, vn * t)
+                alt = start_alt + (cand_target_alt - start_alt) * min(1.0, t / _NFZ_ALT_RAMP_S)
+                for info in zone_infos:
+                    if lon < info.lon_min or lon > info.lon_max or lat < info.lat_min or lat > info.lat_max:
+                        continue
+                    if check_nfz_breach(lat, lon, alt, [info.zone], horizontal_buffer_m=nfz_margin) is not None:
+                        return False
+                t += _NFZ_SAMPLE_STEP_S
+
+        return True
 
     def _is_velocity_collision_free(
         self,
@@ -62,49 +215,19 @@ class VelocityObstacle3DSolver(ITacticalSolver):
         nfz_buf: float,
     ) -> bool:
         """Tests whether candidate (speed, heading, target_alt) lies outside all 3D Velocity Obstacles."""
-        cand_pos = GeoPosition3D(
-            latitude=target.position.latitude,
-            longitude=target.position.longitude,
-            altitude_m=cand_target_alt,
-            altitude_reference=target.position.altitude_reference,
+        neighbors = [
+            other
+            for uid, other in uav_states.items()
+            if uid != target.uav_id and other.freshness not in ("LOST", "INVALID")
+        ]
+        nfz_margin = max(25.0, nfz_buf * 2.0)
+        zone_infos = [_ZoneInfo(z, nfz_margin) for z in (restricted_zones or []) if z.active and len(z.polygon) >= 3]
+        return self._collision_free(
+            target, cand_speed, cand_hdg, cand_target_alt,
+            neighbors, zone_infos, h_eff, v_eff, lookahead_s, nfz_buf,
         )
-        cand_vel = VelocityVector3D(
-            ground_speed_mps=cand_speed,
-            heading_deg=cand_hdg,
-            vertical_speed_mps=0.0,
-        )
 
-        # 1. Check all neighboring UAVs' velocity obstacles
-        for uid, other in uav_states.items():
-            if uid == target.uav_id or other.freshness in ("LOST", "INVALID"):
-                continue
-            res = calculate_cylindrical_cpa(
-                pos_a=cand_pos,
-                vel_a=cand_vel,
-                pos_b=other.position,
-                vel_b=other.velocity,
-                horizontal_threshold_m=h_eff,
-                vertical_threshold_m=v_eff,
-                max_lookahead_seconds=lookahead_s,
-            )
-            if res.has_cylindrical_conflict:
-                return False
-
-        # 2. Fast ray-sampling against active NFZ polygons with geometric clearance margin
-        if restricted_zones:
-            ve, vn = velocity_to_enu_mps(cand_speed, cand_hdg)
-            start_alt = target.position.altitude_m
-            nfz_margin = max(25.0, nfz_buf * 2.0)
-            t = 1.5
-            while t <= lookahead_s + 1e-6:
-                lat, lon = local_enu_to_geo(target.position.latitude, target.position.longitude, ve * t, vn * t)
-                alt = start_alt + (cand_target_alt - start_alt) * min(1.0, t / 8.0)
-                if check_nfz_breach(lat, lon, alt, restricted_zones, horizontal_buffer_m=nfz_margin) is not None:
-                    return False
-                t += 2.5
-
-        return True
-
+    # ------------------------------------------------------------------ maneuver search
     def _search_vo_maneuvers(
         self,
         target: ObservedUAVStatePayload,
@@ -153,8 +276,9 @@ class VelocityObstacle3DSolver(ITacticalSolver):
             if cand_alt >= min_alt and (dz < 0.0 or cand_alt <= max_alt):
                 alt_grid.append(dz)
 
-        best_by_action: Dict[str, Tuple[float, ResolutionAdjustment]] = {}
-
+        # ---- 1. Score every candidate first (cost does not depend on collision checks)
+        candidates: List[Tuple[float, int, str, float, float, float, float, float, float]] = []
+        order = 0
         for dz in alt_grid:
             cand_alt = round(pref_alt + dz, 2)
             for d_hdg in hdg_grid:
@@ -164,7 +288,6 @@ class VelocityObstacle3DSolver(ITacticalSolver):
                     if abs(dz) < 0.1 and abs(d_hdg) < 0.1 and abs(d_spd) < 0.1:
                         continue  # Skip no-op
 
-                    # Classify action type
                     changed_axes = (abs(dz) > 0.1) + (abs(d_hdg) > 0.1) + (abs(d_spd) > 0.1)
                     if changed_axes > 1:
                         action_type = "COMPOUND"
@@ -175,40 +298,69 @@ class VelocityObstacle3DSolver(ITacticalSolver):
                     else:
                         action_type = "SPEED_CHANGE"
 
-                    if not self._is_velocity_collision_free(
-                        target=target,
-                        cand_speed=cand_spd,
-                        cand_hdg=cand_hdg,
-                        cand_target_alt=cand_alt,
-                        uav_states=uav_states,
-                        restricted_zones=restricted_zones,
-                        h_eff=h_eff,
-                        v_eff=v_eff,
-                        lookahead_s=lookahead_s,
-                        nfz_buf=nfz_buf,
-                    ):
-                        continue
-
-                    # L2 perturbation cost in 3D velocity + altitude space
                     ve, vn = velocity_to_enu_mps(cand_spd, cand_hdg)
                     vel_dev = math.hypot(ve - pref_ve, vn - pref_vn)
                     # Slight right-turn tie-breaker consistent with aviation convention
                     right_bias = -0.15 if d_hdg > 0.0 else 0.0
                     cost = vel_dev + self.vertical_cost_weight * abs(dz) + right_bias
+                    candidates.append((cost, order, action_type, dz, d_hdg, d_spd, cand_alt, cand_hdg, cand_spd))
+                    order += 1
 
-                    adj = ResolutionAdjustment(
-                        action_type=action_type,  # type: ignore[arg-type]
-                        target_altitude_m=cand_alt if abs(dz) > 0.1 else None,
-                        altitude_delta_m=dz if abs(dz) > 0.1 else None,
-                        target_heading_deg=cand_hdg if abs(d_hdg) > 0.1 else None,
-                        heading_delta_deg=d_hdg if abs(d_hdg) > 0.1 else None,
-                        target_ground_speed_mps=cand_spd if abs(d_spd) > 0.1 else None,
-                        speed_delta_mps=d_spd if abs(d_spd) > 0.1 else None,
-                    )
+        if not candidates:
+            return []
 
-                    prev = best_by_action.get(action_type)
-                    if prev is None or cost < prev[0]:
-                        best_by_action[action_type] = (cost, adj)
+        # Stable by (cost, original iteration order) -> identical tie-breaking as exhaustive search
+        candidates.sort(key=lambda c: (c[0], c[1]))
+        pending_types = {c[2] for c in candidates}
+
+        # ---- 2. Once-per-target culling of far neighbors and unreachable NFZ zones
+        max_cand_speed = max(speed_grid) if speed_grid else pref_spd
+        neighbors = self._cull_neighbors(target, uav_states, h_eff, lookahead_s, max_cand_speed)
+        nfz_margin = max(25.0, nfz_buf * 2.0)
+        alt_lo = pref_alt + min(alt_grid)
+        alt_hi = pref_alt + max(alt_grid)
+        zone_infos = self._cull_zones(
+            target,
+            restricted_zones,
+            reach_m=max_cand_speed * lookahead_s,
+            margin_m=nfz_margin,
+            alt_lo=alt_lo,
+            alt_hi=alt_hi,
+        )
+
+        # ---- 3. Lazy evaluation: cheapest collision-free candidate per action type
+        best_by_action: Dict[str, Tuple[float, ResolutionAdjustment]] = {}
+        for cost, _order, action_type, dz, d_hdg, d_spd, cand_alt, cand_hdg, cand_spd in candidates:
+            if action_type in best_by_action:
+                continue
+            if not self._collision_free(
+                target=target,
+                cand_speed=cand_spd,
+                cand_hdg=cand_hdg,
+                cand_target_alt=cand_alt,
+                neighbors=neighbors,
+                zone_infos=zone_infos,
+                h_eff=h_eff,
+                v_eff=v_eff,
+                lookahead_s=lookahead_s,
+                nfz_buf=nfz_buf,
+            ):
+                continue
+
+            best_by_action[action_type] = (
+                cost,
+                ResolutionAdjustment(
+                    action_type=action_type,  # type: ignore[arg-type]
+                    target_altitude_m=cand_alt if abs(dz) > 0.1 else None,
+                    altitude_delta_m=dz if abs(dz) > 0.1 else None,
+                    target_heading_deg=cand_hdg if abs(d_hdg) > 0.1 else None,
+                    heading_delta_deg=d_hdg if abs(d_hdg) > 0.1 else None,
+                    target_ground_speed_mps=cand_spd if abs(d_spd) > 0.1 else None,
+                    speed_delta_mps=d_spd if abs(d_spd) > 0.1 else None,
+                ),
+            )
+            if len(best_by_action) == len(pending_types):
+                break
 
         return [pair[1] for pair in sorted(best_by_action.values(), key=lambda x: x[0])]
 
@@ -253,7 +405,12 @@ class VelocityObstacle3DSolver(ITacticalSolver):
 
             for adj in vo_adjustments:
                 traj = TrajectoryPredictor.project_maneuver_trajectory(
-                    target, adj, duration_s=lookahead_s, step_s=2.0
+                    target,
+                    adj,
+                    duration_s=lookahead_s,
+                    step_s=2.0,
+                    min_altitude_m=min_alt,
+                    max_altitude_m=max_alt,
                 )
                 val = active_shield.validate(
                     target_uav=target,

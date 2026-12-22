@@ -128,3 +128,55 @@ def test_solvers_resolve_nfz_intrusion():
     feasible = [o for o in options if o.constraint_check.is_feasible]
     assert len(feasible) >= 1
     assert feasible[0].constraint_check.breaches_restricted_zone is False
+
+
+def test_vo_far_neighbor_culling_preserves_nearby_and_drops_distant():
+    u_ego = make_uav("UAV-EGO", 16.0610, 108.2200, 90.0, 15.0, 90.0)
+    u_near = make_uav("UAV-NEAR", 16.0610, 108.2260, 90.0, 15.0, 270.0)  # ~640m away (reachable)
+    u_far = make_uav("UAV-FAR", 16.1200, 108.3000, 90.0, 15.0, 270.0)    # >10km away (unreachable in 60s)
+    states = {"UAV-EGO": u_ego, "UAV-NEAR": u_near, "UAV-FAR": u_far}
+
+    kept = VelocityObstacle3DSolver._cull_neighbors(
+        target=u_ego,
+        uav_states=states,
+        h_eff=57.5,
+        lookahead_s=60.0,
+        max_cand_speed=19.0,
+    )
+    kept_ids = [u.uav_id for u in kept]
+    assert "UAV-NEAR" in kept_ids
+    assert "UAV-FAR" not in kept_ids
+
+
+def test_climbing_uav_speed_change_preserves_vz_and_rejects_head_on():
+    detector = ConflictDetector()
+    shield = SafetyShield()
+    # Both UAVs are climbing at +3.5 m/s head-on at the exact same altitude (82m)
+    u1 = make_uav("UAV-CLIMB-1", 16.0610, 108.2320, 82.0, 13.0, 90.0)
+    u2 = make_uav("UAV-CLIMB-2", 16.0610, 108.2380, 82.0, 13.0, 270.0)
+    u1.velocity.vertical_speed_mps = 3.5
+    u2.velocity.vertical_speed_mps = 3.5
+    states = {"UAV-CLIMB-1": u1, "UAV-CLIMB-2": u2}
+
+    conflicts = detector.detect_conflicts(states)
+    assert len(conflicts) == 1
+
+    # SPEED_CHANGE does not alter altitude -> projected trajectory must keep climbing (+3.5 m/s)
+    speed_adj = ResolutionAdjustment(
+        action_type="SPEED_CHANGE",
+        target_ground_speed_mps=10.0,
+        speed_delta_mps=-3.0,
+    )
+    traj = TrajectoryPredictor.project_maneuver_trajectory(u1, speed_adj, duration_s=20.0, step_s=2.0)
+    assert traj[-1].altitude_m > u1.position.altitude_m + 50.0
+
+    # Because both UAVs keep climbing together head-on, SPEED_CHANGE alone cannot resolve the conflict
+    val = shield.validate(
+        target_uav=u1,
+        other_uav_states=states,
+        conflict=conflicts[0],
+        adjustment=speed_adj,
+        projected_trajectory=traj,
+    )
+    assert val.constraint_check.resolves_primary_conflict is False
+    assert val.constraint_check.is_feasible is False

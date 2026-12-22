@@ -88,7 +88,7 @@ class SafetyShield:
     ) -> Tuple[bool, float, float, float]:
         """
         Checks separation point-by-point along the maneuver transition trajectory against
-        an obstacle UAV's dead-reckoning motion.
+        an obstacle UAV's dead-reckoning motion using fast local tangent-plane ENU coordinates.
         Returns: (has_breach, min_h_m, min_v_m, min_norm_sep)
         """
         if not target_traj:
@@ -97,6 +97,15 @@ class SafetyShield:
         ove, ovn = velocity_to_enu_mps(other_uav.velocity.ground_speed_mps, other_uav.velocity.heading_deg)
         ovz = other_uav.velocity.vertical_speed_mps if other_uav.velocity.vertical_speed_mps is not None else 0.0
 
+        o_lat0 = other_uav.position.latitude
+        o_lon0 = other_uav.position.longitude
+        o_alt0 = other_uav.position.altitude_m
+        # Local ENU scale factors centered at other_uav's starting position (exact to <0.01% within urban airspace)
+        m_per_deg_lat = 111_194.92664455873
+        m_per_deg_lon = m_per_deg_lat * max(1e-6, math.cos(math.radians(o_lat0)))
+        inv_h = 1.0 / max(1e-3, h_sep)
+        inv_v = 1.0 / max(1e-3, v_sep)
+
         min_h = float("inf")
         min_v = float("inf")
         min_norm = float("inf")
@@ -104,13 +113,16 @@ class SafetyShield:
 
         for pt in target_traj:
             t = pt.time_offset_s
-            o_lat, o_lon = local_enu_to_geo(
-                other_uav.position.latitude, other_uav.position.longitude, ove * t, ovn * t
-            )
-            o_alt = max(0.0, other_uav.position.altitude_m + ovz * t)
-            dh = haversine_distance_m(pt.latitude, pt.longitude, o_lat, o_lon)
+            dx = (pt.longitude - o_lon0) * m_per_deg_lon - ove * t
+            dy = (pt.latitude - o_lat0) * m_per_deg_lat - ovn * t
+            dh = math.hypot(dx, dy)
+            o_alt = o_alt0 + ovz * t
+            if o_alt < 0.0:
+                o_alt = 0.0
             dv = abs(pt.altitude_m - o_alt)
-            norm = max(dh / max(1e-3, h_sep), dv / max(1e-3, v_sep))
+            nh = dh * inv_h
+            nv = dv * inv_v
+            norm = nh if nh >= nv else nv
 
             if dh < min_h:
                 min_h = dh
@@ -231,6 +243,16 @@ class SafetyShield:
             altitude_m=target_alt,
             altitude_reference=target_uav.position.altitude_reference,
         )
+        raw_vz = target_uav.velocity.vertical_speed_mps if target_uav.velocity.vertical_speed_mps is not None else 0.0
+        if adjustment.target_altitude_m is not None or abs(raw_vz) < 1.0:
+            steady_vz = 0.0
+        elif (raw_vz > 0.0 and target_alt >= effective_ceiling - 2.0) or (
+            raw_vz < 0.0 and target_alt <= min_alt + 2.0
+        ):
+            steady_vz = 0.0
+        else:
+            steady_vz = raw_vz
+
         test_vel = VelocityVector3D(
             ground_speed_mps=(
                 adjustment.target_ground_speed_mps
@@ -242,7 +264,7 @@ class SafetyShield:
                 if adjustment.target_heading_deg is not None
                 else target_uav.velocity.heading_deg
             ),
-            vertical_speed_mps=0.0,
+            vertical_speed_mps=steady_vz,
         )
 
         # 5. Primary conflict resolution check
@@ -276,8 +298,30 @@ class SafetyShield:
                 min_h_sep = min(cpa_post.cpa_horizontal_m, traj_h)
                 min_v_sep = min(cpa_post.cpa_vertical_m, traj_v)
                 min_norm_sep = min(cpa_post.min_normalized_sep, traj_norm)
+                has_primary_breach = cpa_post.has_cylindrical_conflict or traj_breach
 
-                if (not cpa_post.has_cylindrical_conflict) and (not traj_breach):
+                # Conservative check when UAV has non-zero vz on a horizontal maneuver:
+                # evaluate worst-case separation across BOTH continuing climb/descent AND level-off (vz=0).
+                if steady_vz != 0.0:
+                    cpa_level = calculate_cylindrical_cpa(
+                        test_pos,
+                        VelocityVector3D(
+                            ground_speed_mps=test_vel.ground_speed_mps,
+                            heading_deg=test_vel.heading_deg,
+                            vertical_speed_mps=0.0,
+                        ),
+                        primary_uav.position,
+                        primary_uav.velocity,
+                        horizontal_threshold_m=h_sep,
+                        vertical_threshold_m=v_sep,
+                        max_lookahead_seconds=lookahead_s,
+                    )
+                    min_h_sep = min(min_h_sep, cpa_level.cpa_horizontal_m)
+                    min_v_sep = min(min_v_sep, cpa_level.cpa_vertical_m)
+                    min_norm_sep = min(min_norm_sep, cpa_level.min_normalized_sep)
+                    has_primary_breach = has_primary_breach or cpa_level.has_cylindrical_conflict
+
+                if not has_primary_breach:
                     resolves_primary = True
                 else:
                     rejection_reasons.append(
@@ -310,9 +354,27 @@ class SafetyShield:
             traj_breach_sec, sec_h, sec_v, sec_norm = self._evaluate_trajectory_vs_uav(
                 projected_trajectory, other_uav, h_sep, v_sep
             )
+            sec_min_norm = min(cpa_sec.min_normalized_sep, sec_norm)
+            sec_conflict = cpa_sec.has_cylindrical_conflict or traj_breach_sec
+            if steady_vz != 0.0:
+                cpa_sec_level = calculate_cylindrical_cpa(
+                    test_pos,
+                    VelocityVector3D(
+                        ground_speed_mps=test_vel.ground_speed_mps,
+                        heading_deg=test_vel.heading_deg,
+                        vertical_speed_mps=0.0,
+                    ),
+                    other_uav.position,
+                    other_uav.velocity,
+                    horizontal_threshold_m=h_sep,
+                    vertical_threshold_m=v_sep,
+                    max_lookahead_seconds=lookahead_s,
+                )
+                sec_min_norm = min(sec_min_norm, cpa_sec_level.min_normalized_sep)
+                sec_conflict = sec_conflict or cpa_sec_level.has_cylindrical_conflict
 
-            min_norm_sep = min(min_norm_sep, cpa_sec.min_normalized_sep, sec_norm)
-            if cpa_sec.has_cylindrical_conflict or traj_breach_sec:
+            min_norm_sep = min(min_norm_sep, sec_min_norm)
+            if sec_conflict:
                 causes_secondary = True
                 rejection_reasons.append(
                     f"Phương án gây xung đột thứ cấp với UAV {uid} "

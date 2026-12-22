@@ -208,3 +208,87 @@ def test_khoi2_command_translation_and_http_dispatch():
     assert captured["body"]["uav_id"] == "uav-1"
     assert captured["body"]["command_type"] == "CHANGE_ALTITUDE"
     assert captured["body"]["parameters"]["target_altitude_m"] == 110.0
+
+
+def test_auto_resume_mission_dispatched_on_verified_in_live_http_mode():
+    import json
+    import httpx
+    from app.core.conflict_detector import ConflictDetector
+    from app.core.execution_adapter import HttpCommandExecutionAdapter
+    from app.core.safety_shield import SafetyShield
+    from app.core.solvers.hybrid_solver import HybridDeterministicSolver
+    from app.core.state_machine import TacticalStateMachine
+    from app.models.schemas import GeoPosition3D, ObservedUAVStatePayload, VelocityVector3D
+
+    # 1. Verify RESUME_MISSION translation directly
+    res_cmd = HttpCommandExecutionAdapter.translate_adjustment_to_khoi2_command(
+        "DN-DEMO-01",
+        {"action_type": "RESUME_MISSION", "reason": "Conflict cleared"},
+        command_id="CMD-RES-1",
+    )
+    assert res_cmd["uav_id"] == "DN-DEMO-01"
+    assert res_cmd["command_type"] == "RESUME_MISSION"
+    assert res_cmd["parameters"]["reason"] == "Conflict cleared"
+
+    # 2. Full LIVE HTTP lifecycle: approve avoidance -> telemetry clears -> auto-dispatch RESUME_MISSION
+    sent_commands = []
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_commands.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "accepted": True,
+                "command_id": f"CMD-K2-{len(sent_commands)}",
+                "status": "EXECUTING",
+                "feedback": {"message": f"Executed {body['command_type']}"},
+            },
+        )
+
+    adapter = HttpCommandExecutionAdapter(
+        endpoint_url="http://127.0.0.1:8001/api/commands",
+        transport=httpx.MockTransport(mock_handler),
+    )
+    sm = TacticalStateMachine(execution_adapter=adapter)
+    detector = ConflictDetector()
+    shield = SafetyShield()
+    solver = HybridDeterministicSolver()
+
+    u1 = ObservedUAVStatePayload(
+        uav_id="UAV-LIVE-1",
+        position=GeoPosition3D(latitude=16.0610, longitude=108.2320, altitude_m=90.0),
+        velocity=VelocityVector3D(ground_speed_mps=13.0, heading_deg=90.0, vertical_speed_mps=0.0),
+        timestamp="2026-12-22T15:00:00Z",
+    )
+    u2 = ObservedUAVStatePayload(
+        uav_id="UAV-LIVE-2",
+        position=GeoPosition3D(latitude=16.0610, longitude=108.2380, altitude_m=90.0),
+        velocity=VelocityVector3D(ground_speed_mps=13.0, heading_deg=270.0, vertical_speed_mps=0.0),
+        timestamp="2026-12-22T15:00:00Z",
+    )
+    states = {"UAV-LIVE-1": u1, "UAV-LIVE-2": u2}
+    conflicts = detector.detect_conflicts(states)
+    assert len(conflicts) == 1
+
+    options = solver.solve(conflicts[0], states, shield=shield)
+    feasible = [o for o in options if o.constraint_check.is_feasible]
+    session = sm.create_session(conflicts[0], options, solver_used="hybrid")
+    approved = sm.approve_option(session.session_id, feasible[0].option_id)
+    assert approved.lifecycle_state == "EXECUTING"
+    assert len(sent_commands) == 1
+    assert sent_commands[0]["command_type"] != "RESUME_MISSION"
+
+    # Telemetry updates: UAVs are now cleanly separated by 30m vertically -> VERIFIED -> auto RESUME_MISSION
+    u1_safe = u1.model_copy(
+        update={"position": GeoPosition3D(latitude=16.0610, longitude=108.2350, altitude_m=120.0)}
+    )
+    verified = sm.verify_resolution_with_new_telemetry(
+        session.session_id, {"UAV-LIVE-1": u1_safe, "UAV-LIVE-2": u2}
+    )
+    assert verified is not None
+    assert verified.lifecycle_state == "VERIFIED"
+    assert len(sent_commands) == 2
+    assert sent_commands[1]["uav_id"] == feasible[0].target_uav_id
+    assert sent_commands[1]["command_type"] == "RESUME_MISSION"
+    assert "RESUME_MISSION" in (verified.verification_details or "")

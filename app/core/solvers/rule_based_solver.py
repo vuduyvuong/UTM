@@ -225,7 +225,12 @@ class RuleBasedRightOfWaySolver(ITacticalSolver):
 
             for adj in adjustments:
                 traj = TrajectoryPredictor.project_maneuver_trajectory(
-                    target, adj, duration_s=lookahead_s, step_s=2.0
+                    target,
+                    adj,
+                    duration_s=lookahead_s,
+                    step_s=2.0,
+                    min_altitude_m=min_alt,
+                    max_altitude_m=max_alt,
                 )
                 val = active_shield.validate(
                     target_uav=target,

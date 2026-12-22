@@ -230,6 +230,8 @@ class TrajectoryPredictor:
         adj: ResolutionAdjustment,
         duration_s: float = 60.0,
         step_s: float = 2.0,
+        min_altitude_m: float = 0.0,
+        max_altitude_m: Optional[float] = None,
     ) -> List[ProjectedTrajectoryPoint]:
         """
         Projects 3D trajectory under a proposed tactical adjustment, respecting realistic
@@ -242,8 +244,11 @@ class TrajectoryPredictor:
         ref_lat = uav.position.latitude
         ref_lon = uav.position.longitude
         start_alt = uav.position.altitude_m
-        target_alt = adj.target_altitude_m if adj.target_altitude_m is not None else start_alt
+        has_explicit_alt = adj.target_altitude_m is not None
+        target_alt = adj.target_altitude_m if has_explicit_alt else start_alt
         alt_delta = target_alt - start_alt
+        raw_vz = uav.velocity.vertical_speed_mps if uav.velocity.vertical_speed_mps is not None else 0.0
+        inherited_vz = (raw_vz if abs(raw_vz) >= 1.0 else 0.0) if not has_explicit_alt else 0.0
 
         # Realistic altitude transition time bounded by climb/descent envelope
         if alt_delta > 0.0:
@@ -273,10 +278,17 @@ class TrajectoryPredictor:
         while sim_t <= duration_s + 1e-6:
             if sim_t >= next_emit - 1e-6:
                 curr_lat, curr_lon = local_enu_to_geo(ref_lat, ref_lon, e_m, n_m)
-                if alt_transition_s > 0.0 and sim_t < alt_transition_s:
-                    curr_alt = start_alt + alt_delta * (sim_t / alt_transition_s)
+                if has_explicit_alt:
+                    if alt_transition_s > 0.0 and sim_t < alt_transition_s:
+                        curr_alt = start_alt + alt_delta * (sim_t / alt_transition_s)
+                    else:
+                        curr_alt = target_alt
                 else:
-                    curr_alt = target_alt
+                    curr_alt = start_alt + inherited_vz * sim_t
+                    if max_altitude_m is not None and curr_alt > max_altitude_m:
+                        curr_alt = max_altitude_m
+                    if curr_alt < min_altitude_m:
+                        curr_alt = min_altitude_m
                 pt_time = base_time + datetime.timedelta(seconds=sim_t)
                 trajectory.append(
                     ProjectedTrajectoryPoint(

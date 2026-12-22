@@ -346,13 +346,39 @@ def check_nfz_breach(
     horizontal_buffer_m: float = 0.0,
 ) -> Optional[RestrictedZonePayload]:
     """Checks if a 3D point penetrates any active Restricted Zone (optionally with horizontal buffer)."""
+    lat_pad = (horizontal_buffer_m + 5.0) / 111_000.0
+    cos_lat = max(0.05, math.cos(math.radians(lat)))
+    lon_pad = lat_pad / cos_lat
+
     for zone in zones:
         if not zone.active or len(zone.polygon) < 3:
             continue
         if zone.min_altitude_m <= alt_m <= zone.max_altitude_m:
-            if point_in_polygon(lon, lat, zone.polygon):
+            # Fast axis-aligned bounding-box rejection before ray-casting / segment distance
+            poly = zone.polygon
+            min_lon = max_lon = poly[0][0]
+            min_lat = max_lat = poly[0][1]
+            for pt in poly[1:]:
+                px, py = pt[0], pt[1]
+                if px < min_lon:
+                    min_lon = px
+                elif px > max_lon:
+                    max_lon = px
+                if py < min_lat:
+                    min_lat = py
+                elif py > max_lat:
+                    max_lat = py
+            if (
+                lon < min_lon - lon_pad
+                or lon > max_lon + lon_pad
+                or lat < min_lat - lat_pad
+                or lat > max_lat + lat_pad
+            ):
+                continue
+
+            if point_in_polygon(lon, lat, poly):
                 return zone
             if horizontal_buffer_m > 0.0:
-                if point_to_polygon_distance_m(lat, lon, zone.polygon) < horizontal_buffer_m:
+                if point_to_polygon_distance_m(lat, lon, poly) < horizontal_buffer_m:
                     return zone
     return None

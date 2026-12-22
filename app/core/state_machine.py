@@ -28,6 +28,7 @@ class TacticalStateMachine:
         self.adapter = execution_adapter or DryRunExecutionAdapter()
         self.sessions: Dict[str, TacticalResolutionSession] = {}
         self.history_logs: Dict[str, List[Dict[str, Any]]] = {}
+        self.session_adapters: Dict[str, ITacticalExecutionAdapter] = {}
 
     def _log_transition(
         self,
@@ -164,6 +165,7 @@ class TacticalStateMachine:
         self._log_transition(session_id, "APPROVED", "SENT", f"Gửi lệnh {command_id} cho UAV {option.target_uav_id}")
 
         active_adapter = adapter_override or self.adapter
+        self.session_adapters[session_id] = active_adapter
         ack = active_adapter.dispatch_command(
             command_id=command_id,
             target_uav_id=option.target_uav_id,
@@ -193,6 +195,62 @@ class TacticalStateMachine:
 
         session.updated_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
         return session
+
+    def _has_other_active_conflict(self, target_uav_id: str, exclude_session_id: str) -> bool:
+        """Returns True if target_uav_id is still involved in any other active conflict session."""
+        active_states = ("PENDING_APPROVAL", "PROPOSED", "APPROVED", "SENT", "ACCEPTED", "EXECUTING")
+        for sid, other in self.sessions.items():
+            if sid == exclude_session_id:
+                continue
+            if other.lifecycle_state not in active_states:
+                continue
+            c = other.conflict
+            if target_uav_id == c.uav_a_id or (c.conflict_type != "UAV_NFZ" and target_uav_id == c.uav_b_id):
+                return True
+        return False
+
+    def _dispatch_resume_mission_if_live(self, session: TacticalResolutionSession) -> None:
+        """
+        In LIVE HTTP mode, automatically sends RESUME_MISSION to Khối 2 so the maneuvered UAV
+        returns to its approved Khối 1 flight plan once separation/NFZ clearance is VERIFIED.
+        """
+        if session.command_execution_mode != "http":
+            return
+
+        selected = next(
+            (o for o in session.proposed_options if o.option_id == session.selected_option_id),
+            None,
+        )
+        if selected is None:
+            return
+
+        target_uav_id = selected.target_uav_id
+        if self._has_other_active_conflict(target_uav_id, session.session_id):
+            note = f"Hoãn gửi RESUME_MISSION cho {target_uav_id}: còn xung đột khác đang hoạt động."
+            session.verification_details = f"{session.verification_details} {note}".strip()
+            self._log_transition(session.session_id, "VERIFIED", "VERIFIED", note)
+            return
+
+        active_adapter = self.session_adapters.get(session.session_id, self.adapter)
+        resume_cmd_id = f"CMD-RES-{uuid.uuid4().hex[:8].upper()}"
+        ack = active_adapter.dispatch_command(
+            command_id=resume_cmd_id,
+            target_uav_id=target_uav_id,
+            command_payload={
+                "action_type": "RESUME_MISSION",
+                "reason": f"Conflict {session.conflict.conflict_id} verified safe",
+            },
+        )
+        ack_status = ack.get("status", "UNKNOWN")
+        if ack_status == "ACCEPTED":
+            note = f"Đã tự động gửi RESUME_MISSION ({resume_cmd_id}) trả UAV {target_uav_id} về tuyến gốc."
+        else:
+            note = (
+                f"Gửi RESUME_MISSION ({resume_cmd_id}) cho {target_uav_id} không thành công "
+                f"(status={ack_status}: {ack.get('details', '')})."
+            )
+        session.verification_details = f"{session.verification_details} {note}".strip()
+        self._log_transition(session.session_id, "VERIFIED", "VERIFIED", note)
 
     def verify_resolution_with_new_telemetry(
         self,
@@ -243,6 +301,7 @@ class TacticalStateMachine:
                     f"Đã xác minh qua telemetry mới: UAV {uav.uav_id} đã thoát quỹ đạo xâm nhập {session.conflict.zone_id}."
                 )
                 self._log_transition(session_id, "EXECUTING", "VERIFIED", session.verification_details)
+                self._dispatch_resume_mission_if_live(session)
             else:
                 session.verification_status = "MANEUVER_IN_PROGRESS"
                 session.verification_details = f"UAV {uav.uav_id} đang cơ động tránh vùng {session.conflict.zone_id}."
@@ -274,6 +333,7 @@ class TacticalStateMachine:
                 f"(CPA ngang={cpa.cpa_horizontal_m:.1f}m, đứng={cpa.cpa_vertical_m:.1f}m)."
             )
             self._log_transition(session_id, "EXECUTING", "VERIFIED", session.verification_details)
+            self._dispatch_resume_mission_if_live(session)
         else:
             session.verification_status = "MANEUVER_IN_PROGRESS"
             session.verification_details = (
