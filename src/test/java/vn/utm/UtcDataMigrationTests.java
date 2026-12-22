@@ -64,18 +64,25 @@ class UtcDataMigrationTests {
     }
 
     @Test void fileDatabaseBackupCanRestoreOriginalBeforeMigration(org.springframework.boot.test.system.CapturedOutput output) throws Exception {
-        var file = new DriverManagerDataSource("jdbc:h2:file:" + directory.resolve("utm-v2-db").toString().replace('\\', '/'), "sa", "");
-        prepare(file, "[{\"time\":\"2027-01-01T09:00:00\"}]");
-        new UtcDataMigration(file).migrate();
-        var match = java.util.regex.Pattern.compile("Pre-migration H2 SQL backup: ([^\\r\\n]+)").matcher(output.getAll());
-        assertTrue(match.find(), "Backup path must be reported");
-        var backup = java.nio.file.Path.of(match.group(1).trim());
-        assertTrue(java.nio.file.Files.isRegularFile(backup));
+        var migrationLogger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(UtcDataMigration.class);
+        var previousLevel = migrationLogger.getLevel();
+        migrationLogger.setLevel(ch.qos.logback.classic.Level.INFO);
         try {
-            var restored = new JdbcTemplate(source());
-            restored.execute("RUNSCRIPT FROM '" + backup.toString().replace("'", "''") + "'");
-            assertEquals("2027-01-01T09:00", restored.queryForObject("SELECT start_time FROM flight_plans", java.time.LocalDateTime.class).toString());
-            assertEquals(0, restored.queryForObject("SELECT COUNT(*) FROM utm_migrations", Integer.class));
-        } finally { java.nio.file.Files.deleteIfExists(backup); }
+            var file = new DriverManagerDataSource("jdbc:h2:file:" + directory.resolve("utm-v2-db").toString().replace('\\', '/'), "sa", "");
+            prepare(file, "[{\"time\":\"2027-01-01T09:00:00\"}]");
+            new UtcDataMigration(file).migrate();
+            var match = java.util.regex.Pattern.compile("Pre-migration H2 SQL backup: ([^\\r\\n]+)").matcher(output.getAll());
+            assertTrue(match.find(), "Backup path must be reported");
+            var backup = java.nio.file.Path.of(match.group(1).trim());
+            assertTrue(java.nio.file.Files.isRegularFile(backup));
+            try {
+                var restored = new JdbcTemplate(source());
+                restored.execute("RUNSCRIPT FROM '" + backup.toString().replace("'", "''") + "'");
+                assertEquals("2027-01-01T09:00", restored.queryForObject("SELECT start_time FROM flight_plans", java.time.LocalDateTime.class).toString());
+                assertEquals(0, restored.queryForObject("SELECT COUNT(*) FROM utm_migrations", Integer.class));
+            } finally { java.nio.file.Files.deleteIfExists(backup); }
+        } finally {
+            migrationLogger.setLevel(previousLevel);
+        }
     }
 }

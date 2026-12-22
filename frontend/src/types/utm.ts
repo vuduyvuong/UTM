@@ -8,11 +8,46 @@ export type TabId =
   | 'geozones'
   | 'safety'
   | 'monitoring'
+  | 'recall'
   | 'users'
   | 'roles'
   | 'logs'
   | 'integrations'
   | 'profile'
+
+export interface RecallTrajectoryEvent {
+  eventType: string
+  latitude: number
+  longitude: number
+  altitude?: number | null
+  heading?: number | null
+  speed?: number | null
+  timestampUtc: string
+}
+
+export interface RecallTrajectorySnapshot {
+  windowIndex: number
+  flushReason: string
+  windowStartUtc: string
+  windowEndUtc: string
+  rawPointCount: number
+  retainedPointCount: number
+  events?: RecallTrajectoryEvent[]
+}
+
+export interface TrajectoryHistoryResponse {
+  flightId?: string
+  serialNumber?: string
+  departureName?: string
+  destinationName?: string
+  status?: string
+  snapshotCount: number
+  totalRawPoints: number
+  totalRetainedPoints: number
+  compressionRatioPercent: number
+  plannedWaypoints?: Array<{ latitude: number; longitude: number; altitude?: number; time?: string }>
+  snapshots?: RecallTrajectorySnapshot[]
+}
 
 export interface RoleSummary {
   id: string

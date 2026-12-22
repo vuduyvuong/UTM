@@ -15,6 +15,7 @@ import { IntegrationsPage } from '@/pages/IntegrationsPage'
 import { LogsPage } from '@/pages/LogsPage'
 import { MonitoringPage } from '@/pages/MonitoringPage'
 import { ProfilePage } from '@/pages/ProfilePage'
+import { RecallPage } from '@/pages/RecallPage'
 import { RolesPage } from '@/pages/RolesPage'
 import { SafetyPage } from '@/pages/SafetyPage'
 import { UsersPage } from '@/pages/UsersPage'
@@ -115,6 +116,7 @@ function AppContent() {
       {activeTab === 'geozones' && <GeozonesPage me={me} onDataChanged={() => void loadSummary()} />}
       {activeTab === 'safety' && <SafetyPage me={me} onDataChanged={() => void loadSummary()} />}
       {activeTab === 'monitoring' && <MonitoringPage me={me} />}
+      {activeTab === 'recall' && <RecallPage />}
       {activeTab === 'users' && <UsersPage me={me} />}
       {activeTab === 'roles' && <RolesPage />}
       {activeTab === 'logs' && <LogsPage me={me} onDataChanged={() => void loadSummary()} />}

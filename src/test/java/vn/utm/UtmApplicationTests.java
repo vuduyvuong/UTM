@@ -22,7 +22,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {"spring.datasource.url=jdbc:h2:mem:utm-v2-test;DB_CLOSE_DELAY=-1",
         "spring.config.import=", "spring.datasource.driver-class-name=org.h2.Driver",
         "spring.datasource.username=sa", "spring.datasource.password=",
-        "spring.jpa.hibernate.ddl-auto=create-drop", "utm.integration.mode=mock",
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.H2Dialect",
+        "spring.sql.init.schema-locations=classpath:db/h2-time-marker.sql",
+        "utm.integration.mode=mock",
         "utm.bootstrap.username=", "utm.bootstrap.password=",
         "logging.level.root=WARN", "debug=false"})
 @ActiveProfiles("test")

@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   Crosshair,
   FileText,
+  History,
   KeyRound,
   LogOut,
   Menu,
@@ -166,6 +167,11 @@ export function AppShell({
         label: 'Giám sát bay',
         icon: Radar,
       },
+      recall: {
+        id: 'recall',
+        label: 'Lịch sử lộ trình',
+        icon: History,
+      },
       users: {
         id: 'users',
         label: 'Người dùng',
@@ -201,6 +207,7 @@ export function AppShell({
         'safety',
         'flights',
         'monitoring',
+        'recall',
         'logs',
         'integrations',
         'profile',
@@ -215,14 +222,15 @@ export function AppShell({
         'safety',
         'flights',
         'monitoring',
+        'recall',
         'logs',
         'integrations',
         'profile',
       ].map((id) => map[id as TabId])
     }
     const opOrder: TabId[] = isBusinessOperator
-      ? ['drones', 'crew', 'flights', 'geozones', 'safety', 'monitoring', 'logs', 'profile']
-      : ['drones', 'flights', 'geozones', 'safety', 'monitoring', 'logs', 'profile']
+      ? ['drones', 'crew', 'flights', 'geozones', 'safety', 'monitoring', 'recall', 'logs', 'profile']
+      : ['drones', 'flights', 'geozones', 'safety', 'monitoring', 'recall', 'logs', 'profile']
     return opOrder.map((id) => map[id])
   }, [isAdmin, isManager, isStaff, isBusinessOperator])
 
@@ -238,6 +246,7 @@ export function AppShell({
       geozones: 'Vùng cấm bay & Không phận',
       safety: 'Ngưỡng an toàn',
       monitoring: 'Giám sát chuyến bay',
+      recall: 'Lịch sử lộ trình bay (Recall)',
       users: 'Người dùng',
       roles: 'Vai trò',
       logs: isOperator ? 'Lịch sử chuyến bay & thao tác' : 'Nhật ký hệ thống',
@@ -258,6 +267,8 @@ export function AppShell({
       safety: 'Cấu hình tham số tách biệt tối thiểu và ngưỡng tự động duyệt.',
       monitoring:
         'Theo dõi vị trí UAV trực tiếp, dự đoán 12s tới và hành lang bay nhận từ Khối 4.',
+      recall:
+        'Tra cứu lịch sử quỹ đạo thực tế so với kế hoạch, thống kê Snapshot và tỷ lệ nén RDP.',
       users: 'Tra cứu thông tin, khóa/mở khóa và xử lý yêu cầu xóa tài khoản.',
       roles: 'Quản lý danh mục vai trò của người dùng.',
       logs: 'Tra cứu lịch sử thao tác, chuyến bay và các thay đổi trong hệ thống.',
