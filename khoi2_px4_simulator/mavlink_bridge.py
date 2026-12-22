@@ -81,10 +81,10 @@ def _bearing_deg(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return (brng + 360.0) % 360.0
 
 
-DANANG_LAT_MIN = 15.95
-DANANG_LAT_MAX = 16.20
-DANANG_LON_MIN = 108.10
-DANANG_LON_MAX = 108.35
+DANANG_LAT_MIN = 16.0380
+DANANG_LAT_MAX = 16.0781
+DANANG_LON_MIN = 108.2058
+DANANG_LON_MAX = 108.2476
 _MVP_LAT_MIN = 16.0560
 _MVP_LAT_MAX = 16.0760
 _MVP_LON_MIN = 108.2170
@@ -767,11 +767,19 @@ class PX4SitlEngine:
                     is_registered_mission = not (
                         uav.flight_plan_id.startswith("FP-DANANG-") or uav.flight_plan_id.startswith("REG-")
                     )
-                    if is_registered_mission and uav.current_wp_idx >= len(uav.waypoints) - 1:
+                    if uav.flight_mode == "AUTO.RTL":
+                        # Arrived back at launch pad A (WP-0) -> descend vertically to recover UAV
                         uav.reached_final_wp = True
                         uav.flight_mode = "AUTO.LAND"
                         uav.target_altitude_m = 0.0
                         uav.target_speed_m_s = 0.0
+                    elif is_registered_mission and uav.current_wp_idx >= len(uav.waypoints) - 1:
+                        # Outbound mission A -> B complete: return to launch (B -> A) for UAV recovery
+                        uav.reached_final_wp = True
+                        uav.flight_mode = "AUTO.RTL"
+                        uav.current_wp_idx = 0
+                        uav.target_altitude_m = uav.waypoints[0].altitude_m
+                        target_wp = uav.waypoints[0]
                     elif uav.flight_mode == "AUTO.MISSION" and uav.current_wp_idx >= len(uav.waypoints) - 1:
                         # Loop strictly forward A -> B so UAV never flies backwards B -> A
                         start_wp = uav.waypoints[0]
