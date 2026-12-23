@@ -1,6 +1,9 @@
 package vn.utm.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -10,12 +13,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.utm.common.enums.FlightStatus;
 import vn.utm.model.FlightPlan;
+import vn.utm.model.MonitoringDecision;
 import vn.utm.model.SystemLog;
 import vn.utm.model.UserAccount;
 import vn.utm.repository.FlightPlanRepository;
+import vn.utm.repository.MonitoringDecisionRepository;
 import vn.utm.repository.SystemLogRepository;
 
-/** Thread-safe in-memory store & lifecycle bridge for outbound monitoring updates & tactical decisions from Khối 4 (:3000). */
+/** Thread-safe store & DB-backed lifecycle bridge for outbound monitoring updates & tactical decisions from Khối 4 (:3000). */
 @Service
 public class MonitoringFeedbackService {
     private static final int MAX_HISTORY = 50;
@@ -25,30 +30,36 @@ public class MonitoringFeedbackService {
     private final AtomicLong decisionCount = new AtomicLong(0);
     private final FlightTrajectoryRecallService recallService;
     private final FlightPlanRepository flights;
+    private final MonitoringDecisionRepository decisionsRepo;
     private final SystemLogRepository logs;
     private final UtmService utm;
     private final AuthService auth;
+    private final ObjectMapper mapper;
 
     public MonitoringFeedbackService() {
-        this(null, null, null, null, null);
+        this(null, null, null, null, null, null, null);
     }
 
     public MonitoringFeedbackService(FlightTrajectoryRecallService recallService) {
-        this(recallService, null, null, null, null);
+        this(recallService, null, null, null, null, null, null);
     }
 
     @Autowired
     public MonitoringFeedbackService(
             FlightTrajectoryRecallService recallService,
             FlightPlanRepository flights,
+            MonitoringDecisionRepository decisionsRepo,
             SystemLogRepository logs,
             UtmService utm,
-            AuthService auth) {
+            AuthService auth,
+            ObjectMapper mapper) {
         this.recallService = recallService;
         this.flights = flights;
+        this.decisionsRepo = decisionsRepo;
         this.logs = logs;
         this.utm = utm;
         this.auth = auth;
+        this.mapper = mapper;
     }
 
     public Map<String, Object> recordProgress(Map<String, Object> payload) {
@@ -75,7 +86,8 @@ public class MonitoringFeedbackService {
 
     @Transactional
     public Map<String, Object> recordDecision(Map<String, Object> payload) {
-        String receivedAt = Instant.now().toString();
+        Instant now = Instant.now();
+        String receivedAt = now.toString();
         Map<String, Object> entry = new LinkedHashMap<>(payload == null ? Map.of() : payload);
         entry.put("receivedAtUtc", receivedAt);
         entry.putIfAbsent("decisionId", UUID.randomUUID().toString());
@@ -89,11 +101,30 @@ public class MonitoringFeedbackService {
             entry.put("operatorId", linkedFlight.getOperator().getId().toString());
         }
 
-        recentDecisions.addFirst(entry);
-        while (recentDecisions.size() > MAX_HISTORY) {
-            recentDecisions.pollLast();
+        long total;
+        if (decisionsRepo != null) {
+            MonitoringDecision entity = new MonitoringDecision();
+            entity.setDecisionId(truncate(String.valueOf(entry.get("decisionId")), 64));
+            entity.setFlightId(linkedFlight != null ? linkedFlight.getId() : parseUuid(entry.get("flightId")));
+            entity.setDroneId(truncate(String.valueOf(entry.getOrDefault("droneId", "unknown")), 100));
+            entity.setCallsign(truncateOrNull(entry.get("callsign"), 100));
+            entity.setActionType(truncateOrNull(entry.get("actionType"), 50));
+            entity.setDecisionStatus(truncateOrNull(entry.get("decisionStatus"), 30));
+            entity.setInstructionSummary(truncateOrNull(entry.get("instructionSummary"), 500));
+            entity.setReason(truncateOrNull(entry.get("reason"), 500));
+            entity.setParametersJson(serializeJson(entry.get("parameters")));
+            entity.setTimestampUtc(parseInstantOrNull(entry.get("timestampUtc")));
+            entity.setReceivedAtUtc(now);
+            entity.setHandlingStatus("PENDING_ACTION");
+            decisionsRepo.save(entity);
+            total = decisionsRepo.countByActiveTrueAndDeletedAtIsNull();
+        } else {
+            recentDecisions.addFirst(entry);
+            while (recentDecisions.size() > MAX_HISTORY) {
+                recentDecisions.pollLast();
+            }
+            total = decisionCount.incrementAndGet();
         }
-        long total = decisionCount.incrementAndGet();
 
         recordSystemLog(null, "MONITORING_DECISION_RECEIVED", summarizeDecision(entry));
 
@@ -110,15 +141,24 @@ public class MonitoringFeedbackService {
     @Transactional
     public Map<String, Object> handleDecisionAction(String decisionId, String actionRaw, String noteRaw, UserAccount actor) {
         if (actor == null) throw new IllegalArgumentException("Chưa đăng nhập");
-        Map<String, Object> entry = findDecision(decisionId)
-                .orElseThrow(() -> new NoSuchElementException("Không tìm thấy quyết định điều phối (có thể đã quá 50 bản tin gần nhất)"));
+
+        MonitoringDecision dbEntity = decisionsRepo != null
+                ? decisionsRepo.findByDecisionId(decisionId)
+                        .filter(d -> d.isActive() && d.getDeletedAt() == null)
+                        .orElseThrow(() -> new NoSuchElementException("Không tìm thấy quyết định điều phối"))
+                : null;
+
+        Map<String, Object> memEntry = dbEntity == null
+                ? findDecision(decisionId).orElseThrow(() -> new NoSuchElementException("Không tìm thấy quyết định điều phối"))
+                : null;
 
         String action = actionRaw == null ? "" : actionRaw.trim().toUpperCase(Locale.ROOT);
         if (!Set.of("ACCEPT", "REVOKE").contains(action)) {
             throw new IllegalArgumentException("Hành động không hợp lệ; hỗ trợ ACCEPT hoặc REVOKE");
         }
 
-        FlightPlan flight = resolveFlight(entry.get("flightId"));
+        Object flightIdObj = dbEntity != null ? dbEntity.getFlightId() : memEntry.get("flightId");
+        FlightPlan flight = resolveFlight(flightIdObj);
         if (flight == null) {
             throw new IllegalArgumentException("Quyết định này chưa liên kết với kế hoạch bay hợp lệ trên Khối 1");
         }
@@ -135,41 +175,65 @@ public class MonitoringFeedbackService {
         }
 
         String note = noteRaw == null || noteRaw.isBlank() ? null : noteRaw.trim();
-        String summaryNote = note != null ? note : String.valueOf(entry.getOrDefault("instructionSummary", "Điều phối Khối 4"));
+        String defaultSummary = dbEntity != null
+                ? (dbEntity.getInstructionSummary() != null ? dbEntity.getInstructionSummary() : "Điều phối Khối 4")
+                : String.valueOf(memEntry.getOrDefault("instructionSummary", "Điều phối Khối 4"));
+        String summaryNote = note != null ? note : defaultSummary;
 
-        synchronized (entry) {
-            if (!Set.of(FlightStatus.APPROVED, FlightStatus.ACTIVE).contains(flight.getStatus())) {
-                throw new IllegalArgumentException("Kế hoạch bay đã kết thúc hoặc bị hủy; không thể thao tác thêm");
+        if (!Set.of(FlightStatus.APPROVED, FlightStatus.ACTIVE).contains(flight.getStatus())) {
+            throw new IllegalArgumentException("Kế hoạch bay đã kết thúc hoặc bị hủy; không thể thao tác thêm");
+        }
+
+        String currentHandling = dbEntity != null
+                ? dbEntity.getHandlingStatus()
+                : String.valueOf(memEntry.get("handlingStatus"));
+
+        if (!"PENDING_ACTION".equals(currentHandling)) {
+            throw new IllegalArgumentException("Quyết định điều phối này đã được xử lý trước đó");
+        }
+
+        if ("ACCEPT".equals(action)) {
+            if (utm != null && flight.getStatus() == FlightStatus.APPROVED) {
+                utm.status(flight.getId(), FlightStatus.ACTIVE, "[Chấp nhận điều phối Khối 4] " + summaryNote, actor);
             }
-            if ("ACCEPT".equals(action)) {
-                if (!"PENDING_ACTION".equals(String.valueOf(entry.get("handlingStatus")))) {
-                    throw new IllegalArgumentException("Quyết định điều phối này đã được xử lý trước đó");
-                }
-                if (utm != null && flight.getStatus() == FlightStatus.APPROVED) {
-                    utm.status(flight.getId(), FlightStatus.ACTIVE, "[Chấp nhận điều phối Khối 4] " + summaryNote, actor);
-                }
-                entry.put("handlingStatus", "OPERATOR_ACCEPTED");
-                entry.put("handlingNote", summaryNote);
-                recordSystemLog(actor, "MONITORING_DECISION_ACCEPTED", flight.getId() + ":" + summaryNote);
+            recordSystemLog(actor, "MONITORING_DECISION_ACCEPTED", flight.getId() + ":" + summaryNote);
+            if (dbEntity != null) {
+                dbEntity.setHandlingStatus("OPERATOR_ACCEPTED");
+                dbEntity.setHandlingNote(truncate(summaryNote, 500));
             } else {
-                if (note == null) {
-                    throw new IllegalArgumentException("Vui lòng nhập lý do khi thu hồi phép bay");
-                }
-                if (utm != null) {
-                    utm.revoke(flight.getId(), note, actor);
-                }
-                entry.put("handlingStatus", "ADMIN_INTERVENED");
-                entry.put("handlingNote", note);
-                recordSystemLog(actor, "MONITORING_DECISION_REVOKED", flight.getId() + ":" + note);
+                memEntry.put("handlingStatus", "OPERATOR_ACCEPTED");
+                memEntry.put("handlingNote", summaryNote);
             }
+        } else {
+            if (note == null) {
+                throw new IllegalArgumentException("Vui lòng nhập lý do khi thu hồi phép bay");
+            }
+            if (utm != null) {
+                utm.revoke(flight.getId(), note, actor);
+            }
+            recordSystemLog(actor, "MONITORING_DECISION_REVOKED", flight.getId() + ":" + note);
+            if (dbEntity != null) {
+                dbEntity.setHandlingStatus("ADMIN_INTERVENED");
+                dbEntity.setHandlingNote(truncate(note, 500));
+            } else {
+                memEntry.put("handlingStatus", "ADMIN_INTERVENED");
+                memEntry.put("handlingNote", note);
+            }
+        }
 
-            FlightPlan refreshed = resolveFlight(entry.get("flightId"));
-            if (refreshed != null) {
-                entry.put("flightStatus", refreshed.getStatus().name());
-            }
-            entry.put("handledBy", actor.getUsername());
-            entry.put("handledAtUtc", Instant.now().toString());
-            return new LinkedHashMap<>(entry);
+        FlightPlan refreshed = resolveFlight(flight.getId());
+        Instant handledAt = Instant.now();
+        if (dbEntity != null) {
+            dbEntity.setHandledBy(truncate(actor.getUsername(), 100));
+            dbEntity.setHandledAtUtc(handledAt);
+            dbEntity.recordActor(actor.getId());
+            decisionsRepo.save(dbEntity);
+            return toDecisionMap(dbEntity, refreshed);
+        } else {
+            if (refreshed != null) memEntry.put("flightStatus", refreshed.getStatus().name());
+            memEntry.put("handledBy", actor.getUsername());
+            memEntry.put("handledAtUtc", handledAt.toString());
+            return new LinkedHashMap<>(memEntry);
         }
     }
 
@@ -235,15 +299,28 @@ public class MonitoringFeedbackService {
                 .compareTo(String.valueOf(a.getOrDefault("receivedAtUtc", ""))));
 
         List<Map<String, Object>> decisions = new ArrayList<>();
-        for (Map<String, Object> dec : recentDecisions) {
-            if (!filter || matchesScope(dec, safeUavs, safeFlights)) {
-                Map<String, Object> copy = new LinkedHashMap<>(dec);
-                FlightPlan current = resolveFlight(copy.get("flightId"));
-                if (current != null) {
-                    copy.put("flightStatus", current.getStatus().name());
+        long totalDecisions;
+        if (decisionsRepo != null) {
+            for (MonitoringDecision dec : decisionsRepo.findTop50ByActiveTrueAndDeletedAtIsNullOrderByReceivedAtUtcDesc()) {
+                FlightPlan current = resolveFlight(dec.getFlightId());
+                Map<String, Object> mapped = toDecisionMap(dec, current);
+                if (!filter || matchesScope(mapped, safeUavs, safeFlights)) {
+                    decisions.add(mapped);
                 }
-                decisions.add(copy);
             }
+            totalDecisions = decisionsRepo.countByActiveTrueAndDeletedAtIsNull();
+        } else {
+            for (Map<String, Object> dec : recentDecisions) {
+                if (!filter || matchesScope(dec, safeUavs, safeFlights)) {
+                    Map<String, Object> copy = new LinkedHashMap<>(dec);
+                    FlightPlan current = resolveFlight(copy.get("flightId"));
+                    if (current != null) {
+                        copy.put("flightStatus", current.getStatus().name());
+                    }
+                    decisions.add(copy);
+                }
+            }
+            totalDecisions = decisionCount.get();
         }
 
         Map<String, Object> res = new LinkedHashMap<>();
@@ -251,9 +328,64 @@ public class MonitoringFeedbackService {
         res.put("activeUavs", activeUavs);
         res.put("recentDecisions", decisions);
         res.put("totalProgressReceived", progressCount.get());
-        res.put("totalDecisionsReceived", decisionCount.get());
+        res.put("totalDecisionsReceived", totalDecisions);
         res.put("serverTimeUtc", Instant.now().toString());
         return res;
+    }
+
+    private Map<String, Object> toDecisionMap(MonitoringDecision dec, FlightPlan currentFlight) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("decisionId", dec.getDecisionId());
+        m.put("flightId", dec.getFlightId() != null ? dec.getFlightId().toString() : "UNLINKED");
+        m.put("droneId", dec.getDroneId());
+        if (dec.getCallsign() != null) m.put("callsign", dec.getCallsign());
+        m.put("actionType", dec.getActionType());
+        m.put("decisionStatus", dec.getDecisionStatus());
+        m.put("instructionSummary", dec.getInstructionSummary());
+        m.put("reason", dec.getReason());
+        m.put("timestampUtc", dec.getTimestampUtc() != null ? dec.getTimestampUtc().toString() : dec.getReceivedAtUtc().toString());
+        m.put("receivedAtUtc", dec.getReceivedAtUtc().toString());
+        m.put("handlingStatus", dec.getHandlingStatus());
+        m.put("handledBy", dec.getHandledBy());
+        m.put("handledAtUtc", dec.getHandledAtUtc() != null ? dec.getHandledAtUtc().toString() : null);
+        m.put("handlingNote", dec.getHandlingNote());
+        if (currentFlight != null) {
+            m.put("flightStatus", currentFlight.getStatus().name());
+            m.put("departureName", currentFlight.getDepartureName());
+            m.put("destinationName", currentFlight.getDestinationName());
+            m.put("operatorId", currentFlight.getOperator().getId().toString());
+        }
+        return m;
+    }
+
+    private String serializeJson(Object value) {
+        if (value == null || mapper == null) return null;
+        try { return mapper.writeValueAsString(value); }
+        catch (JsonProcessingException e) { return null; }
+    }
+
+    private static UUID parseUuid(Object value) {
+        if (value == null) return null;
+        try { return UUID.fromString(String.valueOf(value).trim()); }
+        catch (IllegalArgumentException e) { return null; }
+    }
+
+    private static Instant parseInstantOrNull(Object value) {
+        if (value == null) return null;
+        try { return Instant.parse(String.valueOf(value).trim()); }
+        catch (DateTimeParseException e) { return null; }
+    }
+
+    private static String truncate(String s, int max) {
+        if (s == null) return "";
+        return s.length() > max ? s.substring(0, max) : s;
+    }
+
+    private static String truncateOrNull(Object val, int max) {
+        if (val == null) return null;
+        String s = String.valueOf(val).trim();
+        if (s.isEmpty()) return null;
+        return s.length() > max ? s.substring(0, max) : s;
     }
 
     private boolean matchesScope(Map<String, Object> entry, Set<String> allowedUavIds, Set<String> allowedFlightIds) {

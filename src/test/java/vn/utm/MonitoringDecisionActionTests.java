@@ -48,6 +48,7 @@ class MonitoringDecisionActionTests {
     @Autowired private RoleRepository roles;
     @Autowired private DroneRepository drones;
     @Autowired private FlightPlanRepository flights;
+    @Autowired private MonitoringDecisionRepository decisionsRepo;
     @Autowired private SystemLogRepository logs;
     @Autowired private AuthService auth;
 
@@ -98,6 +99,7 @@ class MonitoringDecisionActionTests {
                 .andReturn().getResponse().getContentAsString();
         String decisionId = mapper.readTree(decRes).get("decisionId").asText();
 
+        assertTrue(decisionsRepo.findByDecisionId(decisionId).isPresent(), "Quyết định phải được lưu bền vững vào bảng monitoring_decisions");
         assertTrue(logs.findAll().stream().anyMatch(l -> "MONITORING_DECISION_RECEIVED".equals(l.getActionType())));
 
         MockHttpSession op1Session = loginSession(op1);
@@ -133,7 +135,7 @@ class MonitoringDecisionActionTests {
 
         assertEquals(FlightStatus.ACTIVE, flights.findById(plan.getId()).orElseThrow().getStatus());
 
-        // 4. Operator không được REVOKE; Admin REVOKE -> FlightPlan ACTIVE -> CANCELLED
+        // 4. Operator không được REVOKE; Admin cũng không được REVOKE trên quyết định đã OPERATOR_ACCEPTED
         mvc.perform(post("/api/integration/monitoring-decisions/{id}/action", decisionId)
                         .session(op1Session)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -144,13 +146,36 @@ class MonitoringDecisionActionTests {
                         .session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"action\":\"REVOKE\",\"note\":\"Hủy khẩn cấp từ Khối 4\"}"))
+                .andExpect(status().isBadRequest());
+
+        // 5. Tạo quyết định mới (PENDING_ACTION) -> Admin REVOKE thành công -> FlightPlan ACTIVE -> CANCELLED
+        String decisionId2 = "DEC-TEST-002";
+        mvc.perform(post("/api/integration/monitoring-decisions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "decisionId": "%s",
+                                  "flightId": "%s",
+                                  "droneId": "DRONE-DEC-01",
+                                  "actionType": "HOLD",
+                                  "decisionStatus": "EXECUTING",
+                                  "instructionSummary": "Giữ vị trí khẩn cấp",
+                                  "reason": "Vi phạm không phận"
+                                }
+                                """.formatted(decisionId2, plan.getId())))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/api/integration/monitoring-decisions/{id}/action", decisionId2)
+                        .session(adminSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"REVOKE\",\"note\":\"Hủy khẩn cấp từ Khối 4\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.handlingStatus").value("ADMIN_INTERVENED"))
                 .andExpect(jsonPath("$.flightStatus").value("CANCELLED"));
 
         assertEquals(FlightStatus.CANCELLED, flights.findById(plan.getId()).orElseThrow().getStatus());
 
-        // 5. Kiểm tra monitoring-feed trả về trạng thái mới nhất
+        // 6. Kiểm tra monitoring-feed trả về trạng thái mới nhất
         String feedJson = mvc.perform(get("/api/integration/monitoring-feed").session(adminSession))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();

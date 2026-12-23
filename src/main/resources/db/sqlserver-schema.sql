@@ -241,5 +241,34 @@ CREATE INDEX ix_geozones_active ON dbo.geozones(is_active, zone_type, category);
 CREATE INDEX ix_safety_configs_active ON dbo.safety_configs(is_active, code);
 CREATE INDEX ix_crew_operator ON dbo.crew_members(operator_id, is_active);
 
+CREATE TABLE dbo.monitoring_decisions (
+    id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+    created_at DATETIME2(6) NOT NULL,
+    updated_at DATETIME2(6) NOT NULL,
+    created_by UNIQUEIDENTIFIER NULL,
+    updated_by UNIQUEIDENTIFIER NULL,
+    deleted_at DATETIME2(6) NULL,
+    deleted_by UNIQUEIDENTIFIER NULL,
+    is_active BIT NOT NULL DEFAULT 1,
+    decision_id NVARCHAR(64) NOT NULL,
+    flight_id UNIQUEIDENTIFIER NULL,
+    drone_id NVARCHAR(100) NOT NULL,
+    callsign NVARCHAR(100) NULL,
+    action_type NVARCHAR(50) NULL,
+    decision_status NVARCHAR(30) NULL,
+    instruction_summary NVARCHAR(500) NULL,
+    reason NVARCHAR(500) NULL,
+    parameters_json NVARCHAR(MAX) NULL,
+    timestamp_utc DATETIME2(6) NULL,
+    received_at_utc DATETIME2(6) NOT NULL,
+    handling_status NVARCHAR(30) NOT NULL DEFAULT 'PENDING_ACTION',
+    handled_by NVARCHAR(100) NULL,
+    handled_at_utc DATETIME2(6) NULL,
+    handling_note NVARCHAR(500) NULL,
+    CONSTRAINT ux_monitoring_decision_id UNIQUE (decision_id)
+);
+CREATE INDEX ix_monitoring_decision_received ON dbo.monitoring_decisions(is_active, received_at_utc);
+CREATE INDEX ix_monitoring_decision_flight ON dbo.monitoring_decisions(flight_id);
+
 IF OBJECT_ID('dbo.utm_migrations', 'U') IS NULL
     CREATE TABLE dbo.utm_migrations (migration_id VARCHAR(100) NOT NULL PRIMARY KEY, applied_at DATETIME2(6) NOT NULL);

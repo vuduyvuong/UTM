@@ -39,12 +39,14 @@ import type {
   CrewMember,
   Drone,
   FlightPlan,
+  Geozone,
   IntegrationDelivery,
   PageResponse,
   UserAccount,
   Waypoint,
 } from '@/types/utm'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -90,6 +92,12 @@ import { EmptyState } from '@/components/common/EmptyState'
 import { FilterPopover } from '@/components/common/FilterPopover'
 import { IconAction } from '@/components/common/IconAction'
 import { StatusBadge } from '@/components/common/StatusBadge'
+import {
+  detectGeozoneConflicts,
+  EndpointPlaceField,
+  FlightRouteMap2D,
+  reverseGeocodeDaNang,
+} from '@/components/flights/FlightRouteMap2D'
 
 interface FlightsPageProps {
   me: UserAccount
@@ -103,10 +111,10 @@ interface WaypointDraft {
   time: string
 }
 
-const emptyWaypoint = (): WaypointDraft => ({
+const emptyWaypoint = (altitude = '60'): WaypointDraft => ({
   latitude: '',
   longitude: '',
-  altitude: '',
+  altitude,
   time: '',
 })
 
@@ -136,6 +144,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
   // Choices for Operator submission
   const [myDrones, setMyDrones] = React.useState<Drone[]>([])
   const [myCrew, setMyCrew] = React.useState<CrewMember[]>([])
+  const [geozones, setGeozones] = React.useState<Geozone[]>([])
 
   // Create Flight Dialog
   const [createOpen, setCreateOpen] = React.useState(false)
@@ -146,7 +155,10 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
   const [endTime, setEndTime] = React.useState('')
   const [crewMemberId, setCrewMemberId] = React.useState('')
   const [certificateCode, setCertificateCode] = React.useState('')
+  const [defaultAltitude, setDefaultAltitude] = React.useState(60)
+  const [applyAllAltitude, setApplyAllAltitude] = React.useState(true)
   const [waypoints, setWaypoints] = React.useState<WaypointDraft[]>([emptyWaypoint(), emptyWaypoint()])
+  const [mapFocusTarget, setMapFocusTarget] = React.useState<{ lat: number; lng: number; seq: number } | null>(null)
   const [formError, setFormError] = React.useState('')
   const [submitting, setSubmitting] = React.useState(false)
 
@@ -189,6 +201,8 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
         const crewList = await allPages<CrewMember>('/crew')
         setMyCrew(crewList)
       }
+      const zoneList = await allPages<Geozone>('/geozones')
+      setGeozones(zoneList)
     } catch {
       // ignore
     }
@@ -290,13 +304,122 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     setDestinationName('Công viên Bờ Đông (Mặt đất), Đà Nẵng')
     setStartTime(s)
     setEndTime(e)
+    setDefaultAltitude(80)
     setWaypoints([
       { latitude: '16.0612', longitude: '108.2245', altitude: '78', time: s },
       { latitude: '16.0612', longitude: '108.2253', altitude: '82', time: m },
       { latitude: '16.0646', longitude: '108.2278', altitude: '84', time: e },
     ])
+    setMapFocusTarget({ lat: 16.0628, lng: 108.226, seq: Date.now() })
     toast.add({ title: 'Đã điền lộ trình mẫu Đà Nẵng.', type: 'info' })
   }
+
+  function handleDefaultAltitudeChange(nextAlt: number) {
+    const clamped = Math.max(0, Math.min(120, Math.round(nextAlt)))
+    setDefaultAltitude(clamped)
+    if (applyAllAltitude) {
+      setWaypoints((prev) => prev.map((wp) => ({ ...wp, altitude: String(clamped) })))
+    }
+  }
+
+  function updateEndpointLabelFromCoords(index: number, total: number, lat: number, lng: number, explicitLabel?: string) {
+    const fallback = `${lat.toFixed(4)}, ${lng.toFixed(4)}`
+    if (index === 0) {
+      if (explicitLabel) {
+        setDepartureName(explicitLabel)
+      } else {
+        setDepartureName(fallback)
+        void reverseGeocodeDaNang(lat, lng).then((name) => {
+          if (name) setDepartureName(name)
+        })
+      }
+    } else if (index === total - 1 && total >= 2) {
+      if (explicitLabel) {
+        setDestinationName(explicitLabel)
+      } else {
+        setDestinationName(fallback)
+        void reverseGeocodeDaNang(lat, lng).then((name) => {
+          if (name) setDestinationName(name)
+        })
+      }
+    }
+  }
+
+  function setEndpointFromInput(which: 'DEP' | 'DEST', lat: number, lng: number) {
+    setWaypoints((prev) => {
+      const list = prev.length >= 2 ? [...prev] : [emptyWaypoint(String(defaultAltitude)), emptyWaypoint(String(defaultAltitude))]
+      const targetIdx = which === 'DEP' ? 0 : list.length - 1
+      list[targetIdx] = {
+        ...list[targetIdx],
+        latitude: String(lat),
+        longitude: String(lng),
+        altitude: list[targetIdx].altitude.trim() ? list[targetIdx].altitude : String(defaultAltitude),
+      }
+      return syncEndpointTimes(startTime, endTime, list)
+    })
+    setMapFocusTarget({ lat, lng, seq: Date.now() })
+  }
+
+  function handleAddOrPickMapPoint(lat: number, lng: number, label?: string) {
+    const emptyIdx = waypoints.findIndex((w) => !w.latitude.trim() || !w.longitude.trim())
+    const targetIndex = emptyIdx !== -1 ? emptyIdx : waypoints.length
+    const nextTotal = emptyIdx !== -1 ? waypoints.length : waypoints.length + 1
+
+    setWaypoints((prev) => {
+      const idx = prev.findIndex((w) => !w.latitude.trim() || !w.longitude.trim())
+      if (idx !== -1) {
+        return syncEndpointTimes(
+          startTime,
+          endTime,
+          prev.map((w, i) =>
+            i === idx
+              ? {
+                  ...w,
+                  latitude: String(lat),
+                  longitude: String(lng),
+                  altitude: w.altitude.trim() ? w.altitude : String(defaultAltitude),
+                }
+              : w,
+          ),
+        )
+      }
+      return syncEndpointTimes(startTime, endTime, [
+        ...prev,
+        {
+          latitude: String(lat),
+          longitude: String(lng),
+          altitude: String(defaultAltitude),
+          time: '',
+        },
+      ])
+    })
+
+    updateEndpointLabelFromCoords(targetIndex, nextTotal, lat, lng, label)
+  }
+
+  function handleMoveMapPoint(index: number, lat: number, lng: number) {
+    const total = waypoints.length
+    setWaypoints((prev) =>
+      prev.map((w, i) => (i === index ? { ...w, latitude: String(lat), longitude: String(lng) } : w)),
+    )
+    updateEndpointLabelFromCoords(index, total, lat, lng)
+  }
+
+  function handleResetMapRoute() {
+    setWaypoints(
+      syncEndpointTimes(startTime, endTime, [
+        emptyWaypoint(String(defaultAltitude)),
+        emptyWaypoint(String(defaultAltitude)),
+      ]),
+    )
+    setDepartureName('')
+    setDestinationName('')
+  }
+
+  const geozoneConflicts = React.useMemo(
+    () => detectGeozoneConflicts(waypoints, geozones, defaultAltitude),
+    [waypoints, geozones, defaultAltitude],
+  )
 
   async function handleSubmitFlight(e: React.FormEvent) {
     e.preventDefault()
@@ -351,11 +474,11 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
       const lng = Number(String(wp.longitude).trim().replace(',', '.'))
       const alt = Number(String(wp.altitude).trim().replace(',', '.'))
       if (!wp.latitude.trim() || !Number.isFinite(lat) || Math.abs(lat) > 90) {
-        setFormError(`Waypoint ${i + 1}: Vĩ độ không hợp lệ (-90 đến 90).`)
+        setFormError(`Waypoint ${i + 1}: Vui lòng chọn vị trí trên bản đồ 2D.`)
         return
       }
       if (!wp.longitude.trim() || !Number.isFinite(lng) || Math.abs(lng) > 180) {
-        setFormError(`Waypoint ${i + 1}: Kinh độ không hợp lệ (-180 đến 180).`)
+        setFormError(`Waypoint ${i + 1}: Vui lòng chọn vị trí trên bản đồ 2D.`)
         return
       }
       if (!wp.altitude.trim() || !Number.isFinite(alt) || alt < 0 || alt > 120) {
@@ -421,7 +544,8 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
       setEndTime('')
       setCrewMemberId('')
       setCertificateCode('')
-      setWaypoints([emptyWaypoint(), emptyWaypoint()])
+      setWaypoints([emptyWaypoint(String(defaultAltitude)), emptyWaypoint(String(defaultAltitude))])
+      setMapFocusTarget(null)
       setPage(0)
       setStatusFilter('PENDING,APPROVED')
       const approvedCount = created.filter((f) => f.status === 'APPROVED').length
@@ -1086,284 +1210,348 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
         />
       </CardContent>
 
-      {/* Submit Flight Plan Dialog */}
+      {/* Submit Flight Plan Dialog (Fullscreen) */}
       <Dialog open={createOpen} onOpenChange={(open) => !submitting && setCreateOpen(open)}>
-        <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-3xl">
-          <form onSubmit={handleSubmitFlight} className="flex flex-col gap-4">
-            <DialogHeader>
+        <DialogContent className="inset-0 top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden rounded-none p-5 sm:max-w-none">
+          <form onSubmit={handleSubmitFlight} className="flex min-h-0 flex-1 flex-col gap-4">
+            <DialogHeader className="shrink-0">
               <DialogTitle>Nộp kế hoạch bay 4D</DialogTitle>
               <DialogDescription>
-                Chọn UAV, khai báo thời gian (UTC+7) và các waypoint (độ cao 0–120 m AGL).
+                Chọn UAV, chọn Điểm đi / Điểm đến trực tiếp trên bản đồ 2D hoặc nhập tên địa danh để đồng bộ hai chiều.
               </DialogDescription>
             </DialogHeader>
 
-            <FieldGroup>
-              <Field>
-                <div className="flex items-center justify-between">
-                  <FieldLabel>Chọn UAV tham gia ({selectedDroneIds.length}/50)</FieldLabel>
-                  <IconAction label="Điền nhanh lộ trình mẫu Đà Nẵng" variant="outline" onClick={fillSampleRoute}>
-                    <Sparkles />
-                  </IconAction>
-                </div>
-                {myDrones.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">
-                    Chưa có UAV nào. Hãy khai báo ở mục Phương tiện trước.
-                  </p>
-                ) : (
-                  <div className="grid max-h-36 grid-cols-1 gap-2 overflow-y-auto rounded-lg border p-2.5 sm:grid-cols-2">
-                    {myDrones.map((d) => {
-                      const checked = selectedDroneIds.includes(d.id)
-                      return (
-                        <label
-                          key={d.id}
-                          className="flex cursor-pointer items-center gap-2 rounded-md p-1.5 text-sm hover:bg-muted/60"
-                        >
-                          <Checkbox
-                            checked={checked}
-                            onCheckedChange={(val: boolean) => {
-                              setSelectedDroneIds((prev) =>
-                                val ? [...prev, d.id] : prev.filter((id) => id !== d.id),
-                              )
-                            }}
-                          />
-                          <div className="flex min-w-0 flex-col">
-                            <span className="truncate font-medium">{d.serialNumber}</span>
-                            <span className="truncate text-xs text-muted-foreground">
-                              {d.model} · {DRONE_TYPE_LABELS[d.droneType] || d.droneType}
-                            </span>
-                          </div>
-                        </label>
-                      )
-                    })}
-                  </div>
-                )}
-              </Field>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field>
-                  <FieldLabel htmlFor="fl-dep">Điểm đi</FieldLabel>
-                  <Input
-                    id="fl-dep"
-                    maxLength={255}
-                    required
-                    placeholder="Bãi đáp A, Đà Nẵng"
-                    value={departureName}
-                    onChange={(e) => setDepartureName(e.target.value)}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="fl-dest">Điểm đến</FieldLabel>
-                  <Input
-                    id="fl-dest"
-                    maxLength={255}
-                    required
-                    placeholder="Bãi đáp B, Đà Nẵng"
-                    value={destinationName}
-                    onChange={(e) => setDestinationName(e.target.value)}
-                  />
-                </Field>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field>
-                  <FieldLabel htmlFor="fl-start">Cất cánh dự kiến (UTC+7)</FieldLabel>
-                  <Input
-                    id="fl-start"
-                    type="datetime-local"
-                    required
-                    value={startTime}
-                    onChange={(e) => {
-                      const v = e.target.value
-                      setStartTime(v)
-                      setWaypoints((prev) => syncEndpointTimes(v, endTime, prev))
-                    }}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="fl-end">Hạ cánh dự kiến (UTC+7)</FieldLabel>
-                  <Input
-                    id="fl-end"
-                    type="datetime-local"
-                    required
-                    value={endTime}
-                    onChange={(e) => {
-                      const v = e.target.value
-                      setEndTime(v)
-                      setWaypoints((prev) => syncEndpointTimes(startTime, v, prev))
-                    }}
-                  />
-                </Field>
-              </div>
-
-              {isBusinessOperator && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto lg:grid-cols-12 lg:overflow-hidden">
+              <div className="lg:col-span-5 lg:overflow-y-auto lg:pr-2">
+                <FieldGroup>
                   <Field>
-                    <FieldLabel>Người điều khiển (Crew)</FieldLabel>
-                    <Select
-                      value={crewMemberId || 'NONE'}
-                      onValueChange={(v) => {
-                        const val = !v || v === 'NONE' ? '' : v
-                        setCrewMemberId(val)
-                        const found = myCrew.find((m) => m.id === val)
-                        if (found?.certificateCode) setCertificateCode(found.certificateCode)
-                      }}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue>
-                          {(() => {
-                            const selected = myCrew.find((m) => m.id === crewMemberId)
-                            if (!selected) return 'Không chọn phi công'
-                            return `${selected.fullName}${selected.certificateCode ? ` (${selected.certificateCode})` : ''}`
-                          })()}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectGroup>
-                          <SelectItem value="NONE">Không chọn phi công</SelectItem>
-                          {myCrew.map((m) => (
-                            <SelectItem key={m.id} value={m.id}>
-                              {m.fullName}
-                              {m.certificateCode ? ` (${m.certificateCode})` : ''}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="fl-cert">Mã chứng chỉ áp dụng</FieldLabel>
-                    <Input
-                      id="fl-cert"
-                      maxLength={100}
-                      placeholder="Tự điền theo Crew hoặc nhập mã"
-                      value={certificateCode}
-                      onChange={(e) => setCertificateCode(e.target.value)}
-                    />
-                  </Field>
-                </div>
-              )}
-
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <FieldLabel>Lộ trình 4D ({waypoints.length} waypoint)</FieldLabel>
-                  <IconAction
-                    label="Thêm waypoint"
-                    variant="outline"
-                    onClick={() =>
-                      setWaypoints((prev) => syncEndpointTimes(startTime, endTime, [...prev, emptyWaypoint()]))
-                    }
-                  >
-                    <Plus />
-                  </IconAction>
-                </div>
-                <FieldDescription>
-                  Waypoint đầu khớp giờ cất cánh, waypoint cuối khớp giờ hạ cánh. Độ cao 0–120 m AGL.
-                </FieldDescription>
-                <div className="flex flex-col gap-2">
-                  {waypoints.map((wp, idx) => (
-                    <div
-                      key={idx}
-                      className="grid grid-cols-2 items-end gap-2 rounded-lg border p-2.5 sm:grid-cols-[1fr_1fr_100px_1.2fr_auto]"
-                    >
-                      <Field>
-                        <FieldLabel className="text-xs">Vĩ độ</FieldLabel>
-                        <Input
-                          type="number"
-                          step="any"
-                          min={-90}
-                          max={90}
-                          required
-                          value={wp.latitude}
-                          onChange={(e) =>
-                            setWaypoints((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, latitude: e.target.value } : item,
-                              ),
-                            )
-                          }
-                        />
-                      </Field>
-                      <Field>
-                        <FieldLabel className="text-xs">Kinh độ</FieldLabel>
-                        <Input
-                          type="number"
-                          step="any"
-                          min={-180}
-                          max={180}
-                          required
-                          value={wp.longitude}
-                          onChange={(e) =>
-                            setWaypoints((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, longitude: e.target.value } : item,
-                              ),
-                            )
-                          }
-                        />
-                      </Field>
-                      <Field>
-                        <FieldLabel className="text-xs">Cao (m)</FieldLabel>
-                        <Input
-                          type="number"
-                          step="any"
-                          min={0}
-                          max={120}
-                          required
-                          value={wp.altitude}
-                          onChange={(e) =>
-                            setWaypoints((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, altitude: e.target.value } : item,
-                              ),
-                            )
-                          }
-                        />
-                      </Field>
-                      <Field>
-                        <FieldLabel className="text-xs">Thời gian (UTC+7)</FieldLabel>
-                        <Input
-                          type="datetime-local"
-                          required
-                          value={wp.time}
-                          onChange={(e) =>
-                            setWaypoints((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, time: e.target.value } : item,
-                              ),
-                            )
-                          }
-                        />
-                      </Field>
-                      <IconAction
-                        label="Xóa waypoint"
-                        disabled={waypoints.length <= 2}
-                        onClick={() => {
-                          if (waypoints.length > 2) {
-                            setWaypoints((prev) =>
-                              syncEndpointTimes(
-                                startTime,
-                                endTime,
-                                prev.filter((_, i) => i !== idx),
-                              ),
-                            )
-                          }
-                        }}
-                      >
-                        <Trash2 />
+                    <div className="flex items-center justify-between">
+                      <FieldLabel>Chọn UAV tham gia ({selectedDroneIds.length}/50)</FieldLabel>
+                      <IconAction label="Điền nhanh lộ trình mẫu Đà Nẵng" variant="outline" onClick={fillSampleRoute}>
+                        <Sparkles />
                       </IconAction>
                     </div>
-                  ))}
-                </div>
+                    {myDrones.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        Chưa có UAV nào. Hãy khai báo ở mục Phương tiện trước.
+                      </p>
+                    ) : (
+                      <div className="grid max-h-32 grid-cols-1 gap-2 overflow-y-auto rounded-lg border p-2.5 sm:grid-cols-2">
+                        {myDrones.map((d) => {
+                          const checked = selectedDroneIds.includes(d.id)
+                          return (
+                            <label
+                              key={d.id}
+                              className="flex cursor-pointer items-center gap-2 rounded-md p-1.5 text-sm hover:bg-muted/60"
+                            >
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={(val: boolean) => {
+                                  setSelectedDroneIds((prev) =>
+                                    val ? [...prev, d.id] : prev.filter((id) => id !== d.id),
+                                  )
+                                }}
+                              />
+                              <div className="flex min-w-0 flex-col">
+                                <span className="truncate font-medium">{d.serialNumber}</span>
+                                <span className="truncate text-xs text-muted-foreground">
+                                  {d.model} · {DRONE_TYPE_LABELS[d.droneType] || d.droneType}
+                                </span>
+                              </div>
+                            </label>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </Field>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <EndpointPlaceField
+                      id="fl-dep"
+                      label="Điểm đi"
+                      placeholder="Nhập địa danh hoặc chọn trên bản đồ"
+                      value={departureName}
+                      onValueChange={setDepartureName}
+                      onSelectLocation={(lat, lng) => setEndpointFromInput('DEP', lat, lng)}
+                    />
+                    <EndpointPlaceField
+                      id="fl-dest"
+                      label="Điểm đến"
+                      placeholder="Nhập địa danh hoặc chọn trên bản đồ"
+                      value={destinationName}
+                      onValueChange={setDestinationName}
+                      onSelectLocation={(lat, lng) => setEndpointFromInput('DEST', lat, lng)}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel htmlFor="fl-start">Cất cánh dự kiến (UTC+7)</FieldLabel>
+                      <Input
+                        id="fl-start"
+                        type="datetime-local"
+                        required
+                        value={startTime}
+                        onChange={(e) => {
+                          const v = e.target.value
+                          setStartTime(v)
+                          setWaypoints((prev) => syncEndpointTimes(v, endTime, prev))
+                        }}
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="fl-end">Hạ cánh dự kiến (UTC+7)</FieldLabel>
+                      <Input
+                        id="fl-end"
+                        type="datetime-local"
+                        required
+                        value={endTime}
+                        onChange={(e) => {
+                          const v = e.target.value
+                          setEndTime(v)
+                          setWaypoints((prev) => syncEndpointTimes(startTime, v, prev))
+                        }}
+                      />
+                    </Field>
+                  </div>
+
+                  {isBusinessOperator && (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Field>
+                        <FieldLabel>Người điều khiển (Crew)</FieldLabel>
+                        <Select
+                          value={crewMemberId || 'NONE'}
+                          onValueChange={(v) => {
+                            const val = !v || v === 'NONE' ? '' : v
+                            setCrewMemberId(val)
+                            const found = myCrew.find((m) => m.id === val)
+                            if (found?.certificateCode) setCertificateCode(found.certificateCode)
+                          }}
+                        >
+                          <SelectTrigger className="w-full">
+                            <SelectValue>
+                              {(() => {
+                                const selected = myCrew.find((m) => m.id === crewMemberId)
+                                if (!selected) return 'Không chọn phi công'
+                                return `${selected.fullName}${selected.certificateCode ? ` (${selected.certificateCode})` : ''}`
+                              })()}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              <SelectItem value="NONE">Không chọn phi công</SelectItem>
+                              {myCrew.map((m) => (
+                                <SelectItem key={m.id} value={m.id}>
+                                  {m.fullName}
+                                  {m.certificateCode ? ` (${m.certificateCode})` : ''}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="fl-cert">Mã chứng chỉ áp dụng</FieldLabel>
+                        <Input
+                          id="fl-cert"
+                          maxLength={100}
+                          placeholder="Tự điền theo Crew hoặc nhập mã"
+                          value={certificateCode}
+                          onChange={(e) => setCertificateCode(e.target.value)}
+                        />
+                      </Field>
+                    </div>
+                  )}
+
+                  {/* Default AGL Control */}
+                  <div className="flex flex-col gap-2.5 rounded-lg border p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <FieldLabel htmlFor="fl-agl-slider" className="text-xs">
+                        Độ cao bay mặc định (0–120 m AGL)
+                      </FieldLabel>
+                      <Badge variant="secondary" className="font-mono">
+                        {defaultAltitude} m AGL
+                      </Badge>
+                    </div>
+                    <input
+                      id="fl-agl-slider"
+                      type="range"
+                      min={0}
+                      max={120}
+                      value={defaultAltitude}
+                      onChange={(e) => handleDefaultAltitudeChange(Number(e.target.value))}
+                      className="w-full accent-primary"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[30, 60, 90, 120].map((preset) => (
+                          <Button
+                            key={preset}
+                            type="button"
+                            size="xs"
+                            variant={defaultAltitude === preset ? 'default' : 'outline'}
+                            onClick={() => handleDefaultAltitudeChange(preset)}
+                          >
+                            {preset}m
+                          </Button>
+                        ))}
+                      </div>
+                      <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                        <Checkbox
+                          checked={applyAllAltitude}
+                          onCheckedChange={(val: boolean) => {
+                            setApplyAllAltitude(Boolean(val))
+                            if (val) {
+                              setWaypoints((prev) =>
+                                prev.map((wp) => ({ ...wp, altitude: String(defaultAltitude) })),
+                              )
+                            }
+                          }}
+                        />
+                        Áp dụng mọi điểm
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Auto-populated Waypoints List */}
+                  {(() => {
+                    const placedWaypoints = waypoints
+                      .map((wp, idx) => ({ wp, idx }))
+                      .filter(({ wp }) => Boolean(wp.latitude.trim() && wp.longitude.trim()))
+
+                    return (
+                      <div className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between">
+                          <FieldLabel>Lộ trình 4D ({placedWaypoints.length} điểm)</FieldLabel>
+                        </div>
+                        <FieldDescription>
+                          Tự động điền theo Điểm đi / Điểm đến bạn chọn. Điểm đầu khớp giờ cất cánh, điểm cuối khớp giờ hạ cánh.
+                        </FieldDescription>
+                        {placedWaypoints.length === 0 ? (
+                          <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                            Chưa có điểm nào — click trên bản đồ 2D hoặc nhập Điểm đi / Điểm đến ở trên, lộ trình 4D sẽ tự điền tại đây.
+                          </p>
+                        ) : (
+                          <div className="flex flex-col gap-2">
+                            {placedWaypoints.map(({ wp, idx }) => {
+                              const isFirst = idx === 0
+                              const isLast = idx === waypoints.length - 1
+                              const roleLabel = isFirst ? 'Cất cánh' : isLast ? 'Hạ cánh' : `Trung gian ${idx}`
+                              const endpointText = isFirst
+                                ? departureName.trim()
+                                : isLast
+                                  ? destinationName.trim()
+                                  : ''
+                              return (
+                                <div
+                                  key={idx}
+                                  className="grid grid-cols-2 items-end gap-2 rounded-lg border p-2.5 sm:grid-cols-[minmax(0,1fr)_88px_1fr_auto]"
+                                >
+                                  <div className="col-span-2 flex min-w-0 flex-col gap-1 sm:col-span-1">
+                                    <Badge variant={isFirst ? 'default' : isLast ? 'secondary' : 'outline'}>
+                                      WP{idx + 1} · {roleLabel}
+                                    </Badge>
+                                    {endpointText && (
+                                      <span className="truncate text-xs text-muted-foreground">
+                                        {endpointText}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <Field>
+                                    <FieldLabel className="text-xs">Cao (m)</FieldLabel>
+                                    <Input
+                                      type="number"
+                                      step="any"
+                                      min={0}
+                                      max={120}
+                                      required
+                                      value={wp.altitude}
+                                      onChange={(e) =>
+                                        setWaypoints((prev) =>
+                                          prev.map((item, i) =>
+                                            i === idx ? { ...item, altitude: e.target.value } : item,
+                                          ),
+                                        )
+                                      }
+                                    />
+                                  </Field>
+                                  <Field>
+                                    <FieldLabel className="text-xs">Thời gian (UTC+7)</FieldLabel>
+                                    <Input
+                                      type="datetime-local"
+                                      required={isFirst || isLast}
+                                      value={wp.time}
+                                      onChange={(e) =>
+                                        setWaypoints((prev) =>
+                                          prev.map((item, i) =>
+                                            i === idx ? { ...item, time: e.target.value } : item,
+                                          ),
+                                        )
+                                      }
+                                    />
+                                  </Field>
+                                  <IconAction
+                                    label="Xóa waypoint"
+                                    disabled={waypoints.length <= 2}
+                                    onClick={() => {
+                                      if (waypoints.length > 2) {
+                                        setWaypoints((prev) =>
+                                          syncEndpointTimes(
+                                            startTime,
+                                            endTime,
+                                            prev.filter((_, i) => i !== idx),
+                                          ),
+                                        )
+                                      }
+                                    }}
+                                  >
+                                    <Trash2 />
+                                  </IconAction>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
+                </FieldGroup>
               </div>
 
-              {formError && (
-                <Alert variant="destructive">
-                  <AlertDescription>{formError}</AlertDescription>
-                </Alert>
-              )}
-            </FieldGroup>
+              {/* Right Column: 2D MapLibre + Geozone Conflict Warning */}
+              <div className="flex min-h-0 flex-col gap-3 lg:col-span-7">
+                <FlightRouteMap2D
+                  waypoints={waypoints}
+                  geozones={geozones}
+                  defaultAltitude={defaultAltitude}
+                  focusTarget={mapFocusTarget}
+                  onAddOrPickPoint={handleAddOrPickMapPoint}
+                  onMovePoint={handleMoveMapPoint}
+                  onResetRoute={handleResetMapRoute}
+                  conflicts={geozoneConflicts}
+                />
 
-            <DialogFooter>
+                {geozoneConflicts.length > 0 && (
+                  <Alert variant="destructive" className="shrink-0">
+                    <AlertDescription>
+                      Cảnh báo Geozone: Lộ trình đang chạm{' '}
+                      {Array.from(
+                        new Set(geozoneConflicts.map((c) => `${c.zone.code} (${c.zone.zoneType})`)),
+                      ).join(', ')}
+                      . Bạn vẫn có thể nộp để hệ thống kiểm duyệt chính thức hoặc kéo marker để né vùng này.
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </div>
+            </div>
+
+            {formError && (
+              <Alert variant="destructive" className="shrink-0">
+                <AlertDescription>{formError}</AlertDescription>
+              </Alert>
+            )}
+
+            <DialogFooter className="shrink-0 border-t pt-3">
               <Button
                 type="button"
                 variant="outline"

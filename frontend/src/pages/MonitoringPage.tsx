@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Ban, CheckCircle2, Radio, RefreshCw } from 'lucide-react'
+import { Ban, CheckCircle2, Loader2, Radio, RefreshCw } from 'lucide-react'
 import { allPages, api, formatTime } from '@/lib/api'
 import type { Drone, MonitoringFeed, UserAccount } from '@/types/utm'
 import { Badge } from '@/components/ui/badge'
@@ -109,7 +109,7 @@ export function MonitoringPage({ me }: MonitoringPageProps) {
                 : 'Phạm vi quyền (Toàn hệ thống): hiển thị Telemetry trực tuyến của toàn bộ UAV đang hoạt động.'}
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" role="status" aria-atomic="true">
             <StatusBadge
               status={statusError ? 'FAILED' : active.length > 0 ? 'ACTIVE' : 'PENDING'}
               label={
@@ -117,7 +117,7 @@ export function MonitoringPage({ me }: MonitoringPageProps) {
                   ? `Lỗi: ${statusError}`
                   : active.length > 0
                     ? `Live · ${active.length} UAV · ${totalProg} gói · ${totalDec} quyết định`
-                    : `Sẵn sàng nhận từ Khối 4 · ${totalProg} gói`
+                    : `Sẵn sàng nhận từ Khối 4 · ${totalProg} gói · ${totalDec} quyết định`
               }
             />
             <IconAction label="Làm mới ngay" variant="outline" onClick={() => void loadFeed()}>
@@ -236,7 +236,12 @@ export function MonitoringPage({ me }: MonitoringPageProps) {
           </div>
 
           <div className="flex flex-col gap-3">
-            <h3 className="text-sm font-semibold">Quyết định điều phối nhận từ Khối 4</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Quyết định điều phối nhận từ Khối 4</h3>
+              <span className="text-xs text-muted-foreground">
+                Hiển thị tối đa 50 quyết định mới nhất · Tổng đã lưu: {totalDec}
+              </span>
+            </div>
             <div className="overflow-x-auto rounded-lg border">
               <Table>
                 <TableHeader>
@@ -264,14 +269,17 @@ export function MonitoringPage({ me }: MonitoringPageProps) {
                       }
                       const linked = Boolean(dec.flightId && dec.flightId !== 'UNLINKED' && dec.flightStatus)
                       const isMutableFlight = dec.flightStatus === 'APPROVED' || dec.flightStatus === 'ACTIVE'
+                      const isPendingAction = (dec.handlingStatus || 'PENDING_ACTION') === 'PENDING_ACTION'
                       const canAccept = Boolean(
                         dec.decisionId &&
                           linked &&
                           isOperator &&
                           isMutableFlight &&
-                          (dec.handlingStatus || 'PENDING_ACTION') === 'PENDING_ACTION',
+                          isPendingAction,
                       )
-                      const canAdminRevoke = Boolean(dec.decisionId && linked && isAdmin && isMutableFlight)
+                      const canAdminRevoke = Boolean(
+                        dec.decisionId && linked && isAdmin && isMutableFlight && isPendingAction,
+                      )
                       const busy = busyDecisionId === dec.decisionId
 
                       return (
@@ -332,7 +340,11 @@ export function MonitoringPage({ me }: MonitoringPageProps) {
                                   disabled={busy}
                                   onClick={() => void handleDecisionAction(dec.decisionId!, 'ACCEPT')}
                                 >
-                                  <CheckCircle2 className="text-emerald-600" />
+                                  {busy ? (
+                                    <Loader2 className="animate-spin text-emerald-600" />
+                                  ) : (
+                                    <CheckCircle2 className="text-emerald-600" />
+                                  )}
                                 </IconAction>
                               )}
                               {canAdminRevoke && dec.decisionId && (
@@ -347,7 +359,11 @@ export function MonitoringPage({ me }: MonitoringPageProps) {
                                     })
                                   }
                                 >
-                                  <Ban className="text-destructive" />
+                                  {busy ? (
+                                    <Loader2 className="animate-spin text-destructive" />
+                                  ) : (
+                                    <Ban className="text-destructive" />
+                                  )}
                                 </IconAction>
                               )}
                               {!canAccept && !canAdminRevoke && (

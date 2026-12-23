@@ -241,4 +241,33 @@ CREATE INDEX ix_geozones_active ON geozones(is_active, zone_type, category);
 CREATE INDEX ix_safety_configs_active ON safety_configs(is_active, code);
 CREATE INDEX ix_crew_operator ON crew_members(operator_id, is_active);
 
+CREATE TABLE monitoring_decisions (
+    id UUID NOT NULL PRIMARY KEY,
+    created_at TIMESTAMP(6) NOT NULL,
+    updated_at TIMESTAMP(6) NOT NULL,
+    created_by UUID NULL,
+    updated_by UUID NULL,
+    deleted_at TIMESTAMP(6) NULL,
+    deleted_by UUID NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    decision_id VARCHAR(64) NOT NULL,
+    flight_id UUID NULL,
+    drone_id VARCHAR(100) NOT NULL,
+    callsign VARCHAR(100) NULL,
+    action_type VARCHAR(50) NULL,
+    decision_status VARCHAR(30) NULL,
+    instruction_summary VARCHAR(500) NULL,
+    reason VARCHAR(500) NULL,
+    parameters_json CLOB NULL,
+    timestamp_utc TIMESTAMP(6) NULL,
+    received_at_utc TIMESTAMP(6) NOT NULL,
+    handling_status VARCHAR(30) NOT NULL DEFAULT 'PENDING_ACTION',
+    handled_by VARCHAR(100) NULL,
+    handled_at_utc TIMESTAMP(6) NULL,
+    handling_note VARCHAR(500) NULL,
+    CONSTRAINT ux_monitoring_decision_id UNIQUE (decision_id)
+);
+CREATE INDEX ix_monitoring_decision_received ON monitoring_decisions(is_active, received_at_utc);
+CREATE INDEX ix_monitoring_decision_flight ON monitoring_decisions(flight_id);
+
 CREATE TABLE IF NOT EXISTS utm_migrations (migration_id VARCHAR(100) PRIMARY KEY, applied_at TIMESTAMP NOT NULL);
