@@ -60,6 +60,23 @@
     .badge-green { background: rgba(34, 197, 94, 0.18); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.4); }
     .badge-blue { background: rgba(56, 189, 248, 0.18); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.4); }
     .badge-amber { background: rgba(245, 158, 11, 0.18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .nav-link {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #cbd5e1;
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid #334155;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .nav-link:hover {
+      color: #f8fafc;
+      border-color: #38bdf8;
+      background: rgba(56, 189, 248, 0.18);
+    }
 
     /* Main Workspace: Big 3D City Map Left, Compact Sidebar Right */
     .workspace {
@@ -217,6 +234,9 @@
       <span class="badge badge-green">● 8/8 TIÊU CHÍ</span>
     </div>
     <div class="topbar-badges">
+      <a class="nav-link" href="http://127.0.0.1:8080" target="_blank" rel="noopener">Khối 1 :8080</a>
+      <a class="nav-link" href="http://127.0.0.1:3000" target="_blank" rel="noopener">Khối 4 :3000</a>
+      <a class="nav-link" href="http://127.0.0.1:8002/monitor" target="_blank" rel="noopener">Khối 5 :8002</a>
       <span class="badge badge-green" id="mapLodBadge">🗺️ 3D Map: Đang khởi tạo...</span>
       <span class="badge badge-amber" id="dbCountBadge">SQLite: 0</span>
       <span class="badge badge-green" id="wsClientBadge">Web 3D: 0</span>

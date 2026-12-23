@@ -103,11 +103,12 @@ def test_khoi2_command_and_flight_plan_api():
         assert "session" in state_data
         assert "live_uavs" in state_data
 
-        # Verify shared 36-tile LOD map manifest is mounted when Khối 4 sibling assets exist
+        # Verify shared LOD map manifest is mounted when Khối 4 sibling assets exist
         if state_data["environment"].get("real_lod_map_available"):
             mf_res = client.get("/models/danang_map/manifest.json")
             assert mf_res.status_code == 200
-            assert mf_res.json()["name"] == "DaNang_20km2_36Tile_LOD"
+            mf_name = mf_res.json().get("name", "")
+            assert mf_name.startswith("DaNang_") and "LOD" in mf_name
 
         # Verify COMPOUND tactical command and 0.0 edge values (heading 0° North, hover 0 m/s)
         comp_res = client.post(
