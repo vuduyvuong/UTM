@@ -239,6 +239,7 @@ if ($failed.Count -eq 0) {
     Write-Host "  Khoi 1  Dang ky/Duyet bay : http://127.0.0.1:8080"
     Write-Host "  Khoi 2  Mo phong PX4 3D   : http://127.0.0.1:8001"
     Write-Host "  Khoi 4  Giam sat 3D       : http://127.0.0.1:3000"
+    Write-Host "  Khoi 5  Chien thuat (UI)  : http://127.0.0.1:8002/monitor"
     Write-Host "  Khoi 5  Chien thuat (API) : http://127.0.0.1:8002/docs"
     Write-Host "  Log: $LogDir   |   Tat: .\start_all.ps1 -Stop"
 } else {

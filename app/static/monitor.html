@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Khối 5 — Giám sát & Điều phối Xung đột Chiến thuật (:8002/monitor)</title>
+  <style>
+    :root {
+      --bg: #070d19;
+      --panel: #0f172a;
+      --card: #131f36;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --cyan: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 18px;
+      background: #0b1120;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 14.5px; }
+    .nav-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .nav-link {
+      text-decoration: none;
+      color: #cbd5e1;
+      background: #172033;
+      border: 1px solid #2b3a55;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .nav-link:hover { border-color: var(--cyan); color: #fff; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+    }
+    .b-green { background: rgba(34,197,94,.16); color: #4ade80; border: 1px solid rgba(34,197,94,.38); }
+    .b-cyan  { background: rgba(56,189,248,.16); color: #38bdf8; border: 1px solid rgba(56,189,248,.38); }
+    .b-amber { background: rgba(245,158,11,.16); color: #fbbf24; border: 1px solid rgba(245,158,11,.38); }
+    .b-red   { background: rgba(239,68,68,.18); color: #f87171; border: 1px solid rgba(239,68,68,.4); }
+    .b-slate { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; }
+
+    .page { max-width: 1520px; width: 100%; margin: 0 auto; padding: 14px 18px; flex: 1; display: flex; flex-direction: column; gap: 12px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .kpi {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .kpi-label { color: var(--muted); font-size: 12px; }
+    .kpi-val { font-size: 22px; font-weight: 800; margin-top: 2px; }
+
+    .workspace { display: grid; grid-template-columns: minmax(480px, 1.15fr) minmax(420px, 1fr); gap: 14px; flex: 1; min-height: 520px; }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .panel-hdr {
+      padding: 10px 14px; border-bottom: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+      background: #0c1426;
+    }
+    .panel-title { font-weight: 700; font-size: 13px; color: var(--cyan); }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+    input, select {
+      background: #172033; color: var(--text); border: 1px solid #334155;
+      border-radius: 6px; padding: 5px 9px; font-size: 12px;
+    }
+    input { flex: 1; min-width: 150px; }
+    .btn {
+      background: #0284c7; color: #fff; border: none; border-radius: 6px;
+      padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn:hover { opacity: .9; }
+    .btn-green { background: #16a34a; }
+    .btn-red { background: #dc2626; }
+    .btn-slate { background: #334155; }
+    .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+    .table-wrap { overflow: auto; flex: 1; max-height: 68vh; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid #1b263b; }
+    th { position: sticky; top: 0; background: #0d1629; color: var(--muted); font-size: 11px; text-transform: uppercase; z-index: 2; }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: rgba(56,189,248,.07); }
+    tbody tr.active { background: rgba(56,189,248,.16); }
+
+    .detail-body { padding: 14px; overflow-y: auto; max-height: 74vh; display: flex; flex-direction: column; gap: 12px; }
+    .info-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .info-box { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+    .info-box .lbl { font-size: 11px; color: var(--muted); }
+    .info-box .val { font-size: 13.5px; font-weight: 700; margin-top: 2px; }
+
+    .opt-card {
+      background: var(--card); border: 1px solid #26344f; border-radius: 8px; padding: 10px 12px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .opt-card.selected { border-color: var(--cyan); }
+    .opt-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
+    .shield-row { display: flex; flex-wrap: wrap; gap: 5px; font-size: 11px; }
+    .mono { font-family: Consolas, monospace; }
+    .muted { color: var(--muted); }
+    .empty { padding: 36px 16px; text-align: center; color: var(--muted); }
+
+    pre.report-box {
+      background: #060b14; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; font-size: 11px; max-height: 220px; overflow: auto; color: #cbd5e1;
+    }
+
+    @media (max-width: 1024px) {
+      .workspace { grid-template-columns: 1fr; }
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">
+      <span>KHỐI 5 — GIÁM SÁT XUNG ĐỘT CHIẾN THUẬT (utm-tactical)</span>
+      <span id="healthBadge" class="badge b-slate">Đang kết nối...</span>
+      <span id="execModeBadge" class="badge b-cyan">mode: —</span>
+      <span id="wsBadge" class="badge b-slate">WS: —</span>
+    </div>
+    <div class="nav-links">
+      <a class="nav-link" href="http://127.0.0.1:8080" target="_blank" rel="noopener">Khối 1 (:8080)</a>
+      <a class="nav-link" href="http://127.0.0.1:8001" target="_blank" rel="noopener">Khối 2 (:8001)</a>
+      <a class="nav-link" href="http://127.0.0.1:3000" target="_blank" rel="noopener">Khối 4 3D (:3000)</a>
+      <a class="nav-link" href="/docs" target="_blank" rel="noopener">API Docs</a>
+      <button class="btn btn-slate" onclick="refreshAll()">Làm mới</button>
+      <button class="btn btn-red" onclick="resetEngine()">Reset phiên</button>
+    </div>
+  </div>
+
+  <div class="page">
+    <div class="kpi-grid">
+      <div class="kpi"><div><div class="kpi-label">Tổng phiên xung đột</div><div id="kpiTotal" class="kpi-val">0</div></div><span class="badge b-slate">ALL</span></div>
+      <div class="kpi"><div><div class="kpi-label">Chờ phê duyệt</div><div id="kpiPending" class="kpi-val" style="color:#fbbf24">0</div></div><span class="badge b-amber">PENDING</span></div>
+      <div class="kpi"><div><div class="kpi-label">Đang thực thi né</div><div id="kpiExec" class="kpi-val" style="color:#38bdf8">0</div></div><span class="badge b-cyan">EXECUTING</span></div>
+      <div class="kpi"><div><div class="kpi-label">Đã xác minh an toàn</div><div id="kpiVerified" class="kpi-val" style="color:#4ade80">0</div></div><span class="badge b-green">VERIFIED</span></div>
+    </div>
+
+    <div class="workspace">
+      <!-- Left: Full conflict sessions table -->
+      <div class="panel">
+        <div class="panel-hdr">
+          <span class="panel-title">Danh sách phiên xung đột thời gian thực</span>
+          <span id="cfgLabel" class="muted mono" style="font-size:11px">Ngưỡng: —</span>
+        </div>
+        <div class="filters">
+          <input id="searchInput" type="text" placeholder="Tìm theo UAV, mã phiên, vùng NFZ..." oninput="renderTable()" />
+          <select id="filterState" onchange="renderTable()">
+            <option value="ALL">Mọi trạng thái</option>
+            <option value="PENDING_APPROVAL">PENDING_APPROVAL</option>
+            <option value="EXECUTING">EXECUTING</option>
+            <option value="VERIFIED">VERIFIED</option>
+            <option value="REJECTED">REJECTED</option>
+            <option value="FAILED">FAILED / TIMEOUT</option>
+          </select>
+          <select id="filterType" onchange="renderTable()">
+            <option value="ALL">Mọi loại</option>
+            <option value="UAV_UAV">UAV - UAV</option>
+            <option value="UAV_NFZ">UAV - NFZ</option>
+          </select>
+          <select id="filterSeverity" onchange="renderTable()">
+            <option value="ALL">Mọi mức độ</option>
+            <option value="CRITICAL">CRITICAL</option>
+            <option value="WARNING">WARNING</option>
+            <option value="ADVISORY">ADVISORY</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Phiên / Cặp UAV</th>
+                <th>Loại / Hình học</th>
+                <th>Mức độ</th>
+                <th>t_CPA</th>
+                <th>CPA (H / V)</th>
+                <th>Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody id="sessionsTbody">
+              <tr><td colspan="6" class="empty">Chưa có phiên xung đột nào.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Right: Selected session detail, options, SafetyShield & actions -->
+      <div class="panel">
+        <div class="panel-hdr">
+          <span class="panel-title">Chi tiết phiên & Kiểm định Safety Shield (7 ràng buộc)</span>
+          <div style="display:flex;gap:6px;align-items:center">
+            <select id="dispatchModeSelect" title="Chế độ gửi lệnh khi bấm Duyệt">
+              <option value="auto">Dispatch: auto</option>
+              <option value="http">Dispatch: http (Khối 2)</option>
+              <option value="dry_run">Dispatch: dry_run</option>
+            </select>
+          </div>
+        </div>
+        <div id="detailArea" class="detail-body">
+          <div class="empty">Chọn một phiên xung đột ở bảng bên trái để xem phương án né, kiểm định Safety Shield và duyệt lệnh.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let allSessions = [];
+    let selectedSessionId = null;
+    let currentReportJson = null;
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function sevBadge(sev) {
+      if (sev === 'CRITICAL') return '<span class="badge b-red">CRITICAL</span>';
+      if (sev === 'WARNING') return '<span class="badge b-amber">WARNING</span>';
+      return '<span class="badge b-cyan">' + esc(sev) + '</span>';
+    }
+
+    function stateBadge(st) {
+      if (st === 'VERIFIED' || st === 'COMPLETED') return '<span class="badge b-green">' + esc(st) + '</span>';
+      if (st === 'EXECUTING' || st === 'ACCEPTED') return '<span class="badge b-cyan">' + esc(st) + '</span>';
+      if (st === 'PENDING_APPROVAL') return '<span class="badge b-amber">PENDING</span>';
+      if (st === 'REJECTED' || st === 'FAILED' || st === 'TIMEOUT' || st === 'NO_FEASIBLE_SOLUTION')
+        return '<span class="badge b-red">' + esc(st) + '</span>';
+      return '<span class="badge b-slate">' + esc(st) + '</span>';
+    }
+
+    function fmtAction(adj) {
+      if (!adj) return '—';
+      const parts = [];
+      if (adj.target_heading_deg != null) parts.push(`Hướng ${adj.target_heading_deg}° (${adj.heading_delta_deg >= 0 ? '+' : ''}${adj.heading_delta_deg ?? 0}°)`);
+      if (adj.target_altitude_m != null) parts.push(`Cao ${adj.target_altitude_m}m (${adj.altitude_delta_m >= 0 ? '+' : ''}${adj.altitude_delta_m ?? 0}m)`);
+      if (adj.target_ground_speed_mps != null) parts.push(`Tốc độ ${adj.target_ground_speed_mps} m/s`);
+      return `${adj.action_type}: ${parts.join(' · ') || '—'}`;
+    }
+
+    async function fetchHealthAndConfig() {
+      try {
+        const [hRes, cRes] = await Promise.all([
+          fetch('/api/tactical/health'),
+          fetch('/api/tactical/config')
+        ]);
+        if (hRes.ok) {
+          const h = await hRes.json();
+          const hb = document.getElementById('healthBadge');
+          hb.className = 'badge b-green';
+          hb.textContent = 'ONLINE · ' + (h.default_solver || 'hybrid');
+          document.getElementById('execModeBadge').textContent = 'exec: ' + (h.execution_mode || 'dry_run');
+        }
+        if (cRes.ok) {
+          const c = await cRes.json();
+          document.getElementById('cfgLabel').textContent =
+            `H=${c.horizontal_separation_m}m · V=${c.vertical_separation_m}m · Lookahead=${c.lookahead_window_s}s · Alt=${c.min_altitude_m}-${c.max_altitude_m}m`;
+        }
+      } catch {
+        const hb = document.getElementById('healthBadge');
+        hb.className = 'badge b-red';
+        hb.textContent = 'OFFLINE';
+      }
+    }
+
+    async function fetchSessions() {
+      try {
+        const res = await fetch('/api/tactical/conflicts');
+        if (!res.ok) return;
+        const data = await res.json();
+        allSessions = (data.sessions || []).sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+        updateKpis();
+        renderTable();
+        if (selectedSessionId) {
+          const exists = allSessions.some(s => s.session_id === selectedSessionId);
+          if (exists) renderDetail();
+          else { selectedSessionId = null; renderDetail(); }
+        } else if (allSessions.length > 0) {
+          selectedSessionId = allSessions[0].session_id;
+          renderTable();
+          renderDetail();
+        }
+      } catch {}
+    }
+
+    function updateKpis() {
+      document.getElementById('kpiTotal').textContent = allSessions.length;
+      document.getElementById('kpiPending').textContent = allSessions.filter(s => s.lifecycle_state === 'PENDING_APPROVAL').length;
+      document.getElementById('kpiExec').textContent = allSessions.filter(s => s.lifecycle_state === 'EXECUTING' || s.lifecycle_state === 'ACCEPTED').length;
+      document.getElementById('kpiVerified').textContent = allSessions.filter(s => s.lifecycle_state === 'VERIFIED').length;
+    }
+
+    function renderTable() {
+      const q = document.getElementById('searchInput').value.trim().toLowerCase();
+      const fState = document.getElementById('filterState').value;
+      const fType = document.getElementById('filterType').value;
+      const fSev = document.getElementById('filterSeverity').value;
+
+      const filtered = allSessions.filter(s => {
+        const c = s.conflict || {};
+        if (fState !== 'ALL') {
+          if (fState === 'FAILED') {
+            if (!['FAILED', 'TIMEOUT', 'INVALID', 'NO_FEASIBLE_SOLUTION'].includes(s.lifecycle_state)) return false;
+          } else if (s.lifecycle_state !== fState) return false;
+        }
+        if (fType !== 'ALL' && c.conflict_type !== fType) return false;
+        if (fSev !== 'ALL' && c.severity !== fSev) return false;
+        if (q) {
+          const hay = `${s.session_id} ${c.uav_a_id} ${c.uav_b_id} ${c.zone_name || ''} ${c.encounter_geometry || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const tbody = document.getElementById('sessionsTbody');
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="empty">Không có phiên xung đột phù hợp bộ lọc.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(s => {
+        const c = s.conflict || {};
+        const pair = c.conflict_type === 'UAV_NFZ'
+          ? `${esc(c.uav_a_id)} ↔ NFZ ${esc(c.zone_id || c.uav_b_id)}`
+          : `${esc(c.uav_a_id)} ↔ ${esc(c.uav_b_id)}`;
+        const active = s.session_id === selectedSessionId ? 'active' : '';
+        return `<tr class="${active}" onclick="selectSession('${esc(s.session_id)}')">
+          <td><div style="font-weight:700">${pair}</div><div class="muted mono" style="font-size:10.5px">${esc(s.session_id)} · ${esc(s.solver_used)}</div></td>
+          <td><div>${esc(c.conflict_type)}</div><div class="muted" style="font-size:11px">${esc(c.encounter_geometry)}</div></td>
+          <td>${sevBadge(c.severity)}</td>
+          <td class="mono">${Number(c.time_to_cpa_seconds ?? 0).toFixed(1)}s</td>
+          <td class="mono">${Number(c.cpa_horizontal_distance_m ?? 0).toFixed(1)}m / ${Number(c.cpa_vertical_distance_m ?? 0).toFixed(1)}m</td>
+          <td>${stateBadge(s.lifecycle_state)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    function selectSession(sid) {
+      selectedSessionId = sid;
+      currentReportJson = null;
+      renderTable();
+      renderDetail();
+    }
+
+    function shieldPill(ok, label) {
+      return `<span class="badge ${ok ? 'b-green' : 'b-red'}">${ok ? '✓' : '✕'} ${label}</span>`;
+    }
+
+    function renderDetail() {
+      const area = document.getElementById('detailArea');
+      const s = allSessions.find(x => x.session_id === selectedSessionId);
+      if (!s) {
+        area.innerHTML = '<div class="empty">Chọn một phiên xung đột ở bảng bên trái để xem chi tiết.</div>';
+        return;
+      }
+      const c = s.conflict || {};
+      const canAct = s.lifecycle_state === 'PENDING_APPROVAL';
+      const opts = s.proposed_options || [];
+
+      const optsHtml = opts.map(o => {
+        const cc = o.constraint_check || {};
+        const isSel = o.option_id === s.selected_option_id;
+        return `<div class="opt-card ${isSel ? 'selected' : ''}">
+          <div class="opt-top">
+            <div>
+              <strong>${esc(o.target_uav_id)}</strong> · <span class="mono">${esc(fmtAction(o.adjustment))}</span>
+              <div class="muted" style="font-size:11px;margin-top:2px">${esc(o.selection_rationale || '')}</div>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center">
+              <span class="badge b-cyan mono">Score ${(Number(o.composite_rank_score || 0) * 100).toFixed(1)}</span>
+              ${canAct && cc.is_feasible ? `<button class="btn btn-green" onclick="approveOption('${esc(s.session_id)}','${esc(o.option_id)}')">Phê duyệt</button>` : ''}
+            </div>
+          </div>
+          <div class="shield-row">
+            ${shieldPill(cc.resolves_primary_conflict, 'Giải XĐ chính')}
+            ${shieldPill(!cc.causes_secondary_conflict, 'Không XĐ thứ cấp')}
+            ${shieldPill(!cc.breaches_restricted_zone, 'Tránh NFZ')}
+            ${shieldPill(cc.within_performance_envelope, 'Động học UAV')}
+            ${shieldPill(cc.within_altitude_bounds, 'Sàn/Trần độ cao')}
+            ${shieldPill(cc.within_plan_deviation_budget, 'Ngân sách lệch')}
+            ${shieldPill(cc.data_freshness_adequate, 'Dữ liệu tươi')}
+          </div>
+          ${(cc.rejection_reasons && cc.rejection_reasons.length)
+            ? `<div style="color:#f87171;font-size:11px">Lý do chặn: ${esc(cc.rejection_reasons.join('; '))}</div>` : ''}
+        </div>`;
+      }).join('');
+
+      area.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px">
+          <div>
+            <div style="font-size:15px;font-weight:800">${esc(c.uav_a_id)} ↔ ${esc(c.conflict_type === 'UAV_NFZ' ? (c.zone_name || c.zone_id) : c.uav_b_id)}</div>
+            <div class="muted mono" style="font-size:11px">${esc(s.session_id)} · solver=${esc(s.solver_used)} · ${esc(c.description || '')}</div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            ${sevBadge(c.severity)} ${stateBadge(s.lifecycle_state)}
+          </div>
+        </div>
+
+        <div class="info-grid">
+          <div class="info-box"><div class="lbl">Thời gian tới CPA</div><div class="val mono">${Number(c.time_to_cpa_seconds ?? 0).toFixed(1)} s</div></div>
+          <div class="info-box"><div class="lbl">Khoảng cách ngang / đứng</div><div class="val mono">${Number(c.cpa_horizontal_distance_m ?? 0).toFixed(1)}m / ${Number(c.cpa_vertical_distance_m ?? 0).toFixed(1)}m</div></div>
+          <div class="info-box"><div class="lbl">Thực thi / Xác minh</div><div class="val">${esc(s.command_execution_mode || '—')} / ${esc(s.verification_status || '—')}</div></div>
+        </div>
+
+        ${s.command_details ? `<div class="info-box"><div class="lbl">Phản hồi thực thi</div><div style="margin-top:3px">${esc(s.command_details)}</div></div>` : ''}
+        ${s.verification_details ? `<div class="info-box"><div class="lbl">Chi tiết xác minh & Hoàn trả tuyến</div><div style="margin-top:3px;color:#4ade80">${esc(s.verification_details)}</div></div>` : ''}
+
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          ${canAct ? `<button class="btn btn-red" onclick="rejectSession('${esc(s.session_id)}')">Từ chối can thiệp</button>` : ''}
+          <button class="btn btn-slate" onclick="loadReport('${esc(s.session_id)}')">Xem báo cáo sự cố</button>
+          ${currentReportJson ? `<button class="btn" onclick="downloadReport('${esc(s.session_id)}')">Tải JSON báo cáo</button>` : ''}
+        </div>
+
+        ${currentReportJson ? `<pre class="report-box">${esc(JSON.stringify(currentReportJson, null, 2))}</pre>` : ''}
+
+        <div style="font-weight:700;color:var(--cyan);font-size:12.5px">Phương án đề xuất (${opts.length})</div>
+        ${optsHtml || '<div class="muted">Không có phương án khả thi.</div>'}
+      `;
+    }
+
+    async function approveOption(sid, optId) {
+      const mode = document.getElementById('dispatchModeSelect').value;
+      const res = await fetch(`/api/tactical/sessions/${encodeURIComponent(sid)}/approve?option_id=${encodeURIComponent(optId)}&dispatch_mode=${encodeURIComponent(mode)}`, { method: 'POST' });
+      if (!res.ok) alert('Lỗi phê duyệt: ' + await res.text());
+      await fetchSessions();
+    }
+
+    async function rejectSession(sid) {
+      const reason = prompt('Nhập lý do từ chối:', 'Phi công kiểm soát thủ công') || 'Từ chối từ Khối 5 Monitor';
+      await fetch(`/api/tactical/sessions/${encodeURIComponent(sid)}/reject?reason=${encodeURIComponent(reason)}`, { method: 'POST' });
+      await fetchSessions();
+    }
+
+    async function loadReport(sid) {
+      const res = await fetch(`/api/tactical/sessions/${encodeURIComponent(sid)}/report`);
+      if (res.ok) {
+        currentReportJson = await res.json();
+        renderDetail();
+      }
+    }
+
+    function downloadReport(sid) {
+      if (!currentReportJson) return;
+      const blob = new Blob([JSON.stringify(currentReportJson, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `tactical_report_${sid}.json`;
+      a.click();
+    }
+
+    async function resetEngine() {
+      if (!confirm('Xóa toàn bộ phiên xung đột hiện tại trên Khối 5?')) return;
+      await fetch('/api/tactical/reset', { method: 'POST' });
+      selectedSessionId = null;
+      currentReportJson = null;
+      await fetchSessions();
+    }
+
+    function connectWs() {
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(`${proto}://${location.host}/api/tactical/ws`);
+      const badge = document.getElementById('wsBadge');
+      ws.onopen = () => { badge.className = 'badge b-green'; badge.textContent = 'WS: Live'; };
+      ws.onmessage = () => { fetchSessions(); };
+      ws.onclose = () => {
+        badge.className = 'badge b-amber';
+        badge.textContent = 'WS: Reconnecting';
+        setTimeout(connectWs, 3000);
+      };
+    }
+
+    async function refreshAll() {
+      await Promise.all([fetchHealthAndConfig(), fetchSessions()]);
+    }
+
+    refreshAll();
+    connectWs();
+    setInterval(fetchSessions, 2500);
+  </script>
+</body>
+</html>

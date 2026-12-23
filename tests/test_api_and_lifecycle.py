@@ -292,3 +292,11 @@ def test_auto_resume_mission_dispatched_on_verified_in_live_http_mode():
     assert sent_commands[1]["uav_id"] == feasible[0].target_uav_id
     assert sent_commands[1]["command_type"] == "RESUME_MISSION"
     assert "RESUME_MISSION" in (verified.verification_details or "")
+
+
+def test_tactical_monitor_dashboard_endpoint():
+    resp = client.get("/monitor")
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers.get("content-type", "")
+    assert "KHỐI 5" in resp.text
+    assert "/api/tactical/conflicts" in resp.text
