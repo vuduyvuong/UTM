@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   Khối 2 — Gazebo Sim 3D World (danang_city_uav_world.sdf)
-  Da Nang Han River & Dragon Bridge urban airspace world for PX4 SITL (Gazebo Garden / Harmonic).
-  Spherical coordinates anchored at Dragon Bridge West Vertiport (16.0612 N, 108.2245 E).
+  Loads the REAL 40 km² Da Nang 3D HD map (overview.glb from utm-3d) directly into Gazebo
+  so Gazebo, Khối 2 (:8001), Khối 4 (:3000), and Khối 5 (:8002) share the EXACT same map
+  and WGS84 origin (16.054 N, 108.2305 E).
 -->
 <sdf version="1.9">
   <world name="danang_city_uav_world">
@@ -31,189 +32,57 @@
 
     <scene>
       <grid>false</grid>
-      <ambient>0.55 0.58 0.62 1</ambient>
-      <background>0.68 0.82 0.94 1</background>
-      <shadows>true</shadows>
+      <ambient>0.65 0.68 0.72 1</ambient>
+      <background>0.68 0.84 0.96 1</background>
+      <shadows>false</shadows>
     </scene>
 
+    <!-- Exact WGS84 origin matching utm-3d/public/models/danang_map/manifest.json -->
     <spherical_coordinates>
       <surface_model>EARTH_WGS84</surface_model>
       <world_frame_orientation>ENU</world_frame_orientation>
-      <latitude_deg>16.0612</latitude_deg>
-      <longitude_deg>108.2245</longitude_deg>
-      <elevation>4.2</elevation>
+      <latitude_deg>16.054</latitude_deg>
+      <longitude_deg>108.2305</longitude_deg>
+      <elevation>0.0</elevation>
       <heading_deg>0</heading_deg>
     </spherical_coordinates>
 
     <light type="directional" name="sun">
-      <cast_shadows>true</cast_shadows>
-      <pose>0 0 500 0 0 0</pose>
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 800 0 0 0</pose>
       <diffuse>0.95 0.95 0.95 1</diffuse>
-      <specular>0.3 0.3 0.3 1</specular>
+      <specular>0.25 0.25 0.25 1</specular>
       <direction>-0.4 0.3 -0.85</direction>
     </light>
 
-    <!-- City Ground Plane (z = 0 surface so PX4 x500 spawns cleanly at z = 0) -->
-    <model name="city_ground">
+    <!-- Fast flat ground collision plane (z = 0) so x500 spawns & lands smoothly at high RTF -->
+    <model name="city_ground_collision">
       <static>true</static>
       <pose>0 0 -0.5 0 0 0</pose>
       <link name="link">
         <collision name="col">
-          <geometry><box><size>4000 4000 1</size></box></geometry>
+          <geometry><box><size>12000 12000 1</size></box></geometry>
           <surface>
             <friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction>
           </surface>
         </collision>
-        <visual name="vis">
-          <geometry><box><size>4000 4000 1</size></box></geometry>
-          <material>
-            <ambient>0.48 0.51 0.54 1</ambient>
-            <diffuse>0.52 0.55 0.58 1</diffuse>
-          </material>
-        </visual>
       </link>
     </model>
 
-    <!-- Vertiport Pad at Origin (Dragon Bridge West) -->
-    <model name="vertiport_origin">
+    <!-- Real 40 km² Da Nang 3D City Mesh (shared with Khối 4 utm-3d)
+         Rotate +90° around X (roll = +pi/2) to convert glTF Y-up (X=East, Y=Up, Z=South)
+         to Gazebo Z-up ENU (X=East, Y=North, Z=Up) -->
+    <model name="danang_40km2_hd_map">
       <static>true</static>
-      <pose>0 0 0.02 0 0 0</pose>
-      <link name="link">
-        <visual name="vis">
-          <geometry><box><size>24 24 0.04</size></box></geometry>
-          <material>
-            <ambient>0.18 0.24 0.32 1</ambient>
-            <diffuse>0.22 0.28 0.38 1</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-
-    <!-- Han River Water -->
-    <model name="river_water">
-      <static>true</static>
-      <pose>160 0 0.05 0 0 0</pose>
-      <link name="link">
-        <visual name="vis">
-          <geometry><box><size>220 4000 0.1</size></box></geometry>
-          <material>
-            <ambient>0.15 0.58 0.78 1</ambient>
-            <diffuse>0.18 0.65 0.86 1</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-
-    <!-- My Khe Beach & Ocean -->
-    <model name="beach">
-      <static>true</static>
-      <pose>1250 0 0.06 0 0 0</pose>
-      <link name="link">
-        <visual name="vis">
-          <geometry><box><size>240 4000 0.12</size></box></geometry>
-          <material>
-            <ambient>0.86 0.82 0.65 1</ambient>
-            <diffuse>0.86 0.82 0.65 1</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-
-    <model name="ocean">
-      <static>true</static>
-      <pose>2050 0 0.04 0 0 0</pose>
-      <link name="link">
-        <visual name="vis">
-          <geometry><box><size>1400 4000 0.08</size></box></geometry>
-          <material>
-            <ambient>0.08 0.45 0.72 1</ambient>
-            <diffuse>0.1 0.52 0.82 1</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-
-    <!-- Downtown Bridge (Dragon Bridge - Orange/Gold) -->
-    <model name="downtown_bridge">
-      <static>true</static>
-      <pose>160 0 16 0 0 0</pose>
-      <link name="link">
-        <collision name="col"><geometry><box><size>240 32 3</size></box></geometry></collision>
-        <visual name="vis">
-          <geometry><box><size>240 32 3</size></box></geometry>
-          <material>
-            <ambient>0.88 0.58 0.18 1</ambient>
-            <diffuse>0.92 0.64 0.22 1</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-
-    <!-- Skybridge (Song Han Bridge - Blue) -->
-    <model name="skybridge">
-      <static>true</static>
-      <pose>185 650 18 0 0 0</pose>
-      <link name="link">
-        <collision name="col"><geometry><box><size>240 26 3</size></box></geometry></collision>
-        <visual name="vis">
-          <geometry><box><size>240 26 3</size></box></geometry>
-          <material>
-            <ambient>0.38 0.65 0.88 1</ambient>
-            <diffuse>0.42 0.72 0.94 1</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-
-    <!-- Stepped Mountain Block (Son Tra) -->
-    <model name="mount_central">
-      <static>true</static>
-      <pose>160 1350 70 0 0 0</pose>
-      <link name="link">
-        <collision name="col"><geometry><box><size>420 380 140</size></box></geometry></collision>
-        <visual name="vis">
-          <geometry><box><size>420 380 140</size></box></geometry>
-          <material>
-            <ambient>0.32 0.44 0.30 1</ambient>
-            <diffuse>0.36 0.48 0.34 1</diffuse>
-          </material>
-        </visual>
-      </link>
-    </model>
-
-    <!-- Da Nang High-Rise Urban Towers -->
-    <model name="tower_north_1">
-      <static>true</static>
-      <pose>-140 480 65 0 0 0</pose>
-      <link name="link">
-        <collision name="col"><geometry><box><size>58 58 130</size></box></geometry></collision>
-        <visual name="vis">
-          <geometry><box><size>58 58 130</size></box></geometry>
-          <material><ambient>0.22 0.55 0.72 1</ambient><diffuse>0.28 0.65 0.84 1</diffuse></material>
-        </visual>
-      </link>
-    </model>
-
-    <model name="tower_north_2">
-      <static>true</static>
-      <pose>340 520 55 0 0 0</pose>
-      <link name="link">
-        <collision name="col"><geometry><box><size>52 48 110</size></box></geometry></collision>
-        <visual name="vis">
-          <geometry><box><size>52 48 110</size></box></geometry>
-          <material><ambient>0.35 0.42 0.52 1</ambient><diffuse>0.42 0.50 0.60 1</diffuse></material>
-        </visual>
-      </link>
-    </model>
-
-    <model name="tower_south_1">
-      <static>true</static>
-      <pose>-150 -120 48 0 0 0</pose>
-      <link name="link">
-        <collision name="col"><geometry><box><size>50 46 96</size></box></geometry></collision>
-        <visual name="vis">
-          <geometry><box><size>50 46 96</size></box></geometry>
-          <material><ambient>0.28 0.58 0.68 1</ambient><diffuse>0.32 0.66 0.78 1</diffuse></material>
+      <pose>0 0 0 1.5707963 0 0</pose>
+      <link name="map_link">
+        <visual name="danang_mesh_visual">
+          <geometry>
+            <mesh>
+              <uri>file:///mnt/d/NCKH/UTM/utm-3d/public/models/danang_map/overview.glb</uri>
+              <scale>1 1 1</scale>
+            </mesh>
+          </geometry>
         </visual>
       </link>
     </model>
