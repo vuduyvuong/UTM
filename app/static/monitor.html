@@ -234,19 +234,42 @@
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 
+    const STATE_LABELS = {
+      PENDING_APPROVAL: 'Chờ duyệt',
+      APPROVED: 'Đã duyệt',
+      ACCEPTED: 'Đã nhận lệnh',
+      EXECUTING: 'Đang né',
+      VERIFIED: 'Đã tách an toàn',
+      COMPLETED: 'Hoàn tất',
+      REJECTED: 'Đã từ chối',
+      FAILED: 'Lỗi gửi lệnh',
+      TIMEOUT: 'Hết thời gian',
+      NO_FEASIBLE_SOLUTION: 'Không có đường né',
+    };
+    const TYPE_LABELS = { UAV_NFZ: 'Vào vùng cấm', UAV_UAV: 'Va chạm UAV' };
+    const GEOM_LABELS = {
+      HEAD_ON: 'Đối đầu',
+      CROSSING_RIGHT: 'Cắt phải',
+      CROSSING_LEFT: 'Cắt trái',
+      OVERTAKING: 'Vượt cùng chiều',
+      VERTICAL_CONVERGENCE: 'Hội tụ đứng',
+      NFZ_INTRUSION: 'Xâm nhập NFZ',
+    };
+
     function sevBadge(sev) {
-      if (sev === 'CRITICAL') return '<span class="badge b-red">CRITICAL</span>';
-      if (sev === 'WARNING') return '<span class="badge b-amber">WARNING</span>';
+      if (sev === 'CRITICAL') return '<span class="badge b-red">Nghiêm trọng</span>';
+      if (sev === 'WARNING') return '<span class="badge b-amber">Cảnh báo</span>';
       return '<span class="badge b-cyan">' + esc(sev) + '</span>';
     }
 
     function stateBadge(st) {
-      if (st === 'VERIFIED' || st === 'COMPLETED') return '<span class="badge b-green">' + esc(st) + '</span>';
-      if (st === 'EXECUTING' || st === 'ACCEPTED') return '<span class="badge b-cyan">' + esc(st) + '</span>';
-      if (st === 'PENDING_APPROVAL') return '<span class="badge b-amber">PENDING</span>';
+      const label = STATE_LABELS[st] || st;
+      if (st === 'VERIFIED' || st === 'COMPLETED') return '<span class="badge b-green">' + esc(label) + '</span>';
+      if (st === 'EXECUTING' || st === 'ACCEPTED' || st === 'APPROVED') return '<span class="badge b-cyan">' + esc(label) + '</span>';
+      if (st === 'PENDING_APPROVAL') return '<span class="badge b-amber">' + esc(label) + '</span>';
       if (st === 'REJECTED' || st === 'FAILED' || st === 'TIMEOUT' || st === 'NO_FEASIBLE_SOLUTION')
-        return '<span class="badge b-red">' + esc(st) + '</span>';
-      return '<span class="badge b-slate">' + esc(st) + '</span>';
+        return '<span class="badge b-red">' + esc(label) + '</span>';
+      return '<span class="badge b-slate">' + esc(label) + '</span>';
     }
 
     function fmtAction(adj) {
@@ -346,7 +369,7 @@
         const active = s.session_id === selectedSessionId ? 'active' : '';
         return `<tr class="${active}" onclick="selectSession('${esc(s.session_id)}')">
           <td><div style="font-weight:700">${pair}</div><div class="muted mono" style="font-size:10.5px">${esc(s.session_id)} · ${esc(s.solver_used)}</div></td>
-          <td><div>${esc(c.conflict_type)}</div><div class="muted" style="font-size:11px">${esc(c.encounter_geometry)}</div></td>
+          <td><div>${esc(TYPE_LABELS[c.conflict_type] || c.conflict_type)}</div><div class="muted" style="font-size:11px">${esc(GEOM_LABELS[c.encounter_geometry] || c.encounter_geometry)}</div></td>
           <td>${sevBadge(c.severity)}</td>
           <td class="mono">${Number(c.time_to_cpa_seconds ?? 0).toFixed(1)}s</td>
           <td class="mono">${Number(c.cpa_horizontal_distance_m ?? 0).toFixed(1)}m / ${Number(c.cpa_vertical_distance_m ?? 0).toFixed(1)}m</td>
@@ -376,8 +399,10 @@
       const c = s.conflict || {};
       const canAct = s.lifecycle_state === 'PENDING_APPROVAL';
       const opts = s.proposed_options || [];
+      const feasibleOpts = opts.filter(o => (o.constraint_check || {}).is_feasible);
+      const rejectedOpts = opts.filter(o => !(o.constraint_check || {}).is_feasible);
 
-      const optsHtml = opts.map(o => {
+      const renderOptCard = (o) => {
         const cc = o.constraint_check || {};
         const isSel = o.option_id === s.selected_option_id;
         return `<div class="opt-card ${isSel ? 'selected' : ''}">
@@ -387,7 +412,7 @@
               <div class="muted" style="font-size:11px;margin-top:2px">${esc(o.selection_rationale || '')}</div>
             </div>
             <div style="display:flex;gap:6px;align-items:center">
-              <span class="badge b-cyan mono">Score ${(Number(o.composite_rank_score || 0) * 100).toFixed(1)}</span>
+              <span class="badge b-cyan mono">Điểm ${(Number(o.composite_rank_score || 0) * 100).toFixed(1)}</span>
               ${canAct && cc.is_feasible ? `<button class="btn btn-green" onclick="approveOption('${esc(s.session_id)}','${esc(o.option_id)}')">Phê duyệt</button>` : ''}
             </div>
           </div>
@@ -403,7 +428,18 @@
           ${(cc.rejection_reasons && cc.rejection_reasons.length)
             ? `<div style="color:#f87171;font-size:11px">Lý do chặn: ${esc(cc.rejection_reasons.join('; '))}</div>` : ''}
         </div>`;
-      }).join('');
+      };
+
+      const feasibleHtml = feasibleOpts.map(renderOptCard).join('');
+      const rejectedSummaryReason = rejectedOpts[0]?.constraint_check?.rejection_reasons?.[0] || 'Tất cả phương án đều vi phạm ràng buộc Safety Shield.';
+      const rejectedHtml = rejectedOpts.length
+        ? `<details style="margin-top:4px">
+            <summary style="cursor:pointer;color:var(--muted);font-size:12px;padding:6px 10px;background:#0a1120;border:1px solid var(--border);border-radius:8px">
+              Xem thêm ${rejectedOpts.length} phương án bị Safety Shield loại
+            </summary>
+            <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">${rejectedOpts.map(renderOptCard).join('')}</div>
+          </details>`
+        : '';
 
       area.innerHTML = `
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px">
@@ -433,8 +469,12 @@
 
         ${currentReportJson ? `<pre class="report-box">${esc(JSON.stringify(currentReportJson, null, 2))}</pre>` : ''}
 
-        <div style="font-weight:700;color:var(--cyan);font-size:12.5px">Phương án đề xuất (${opts.length})</div>
-        ${optsHtml || '<div class="muted">Không có phương án khả thi.</div>'}
+        <div style="font-weight:700;color:var(--cyan);font-size:12.5px">Phương án né khả thi (${feasibleOpts.length} khả thi · ${rejectedOpts.length} bị loại)</div>
+        ${feasibleHtml || `<div class="info-box" style="border-color:rgba(245,158,11,0.4);background:rgba(245,158,11,0.08)">
+          <div style="font-weight:700;color:#fbbf24;margin-bottom:4px">Chưa có đường né tự động an toàn</div>
+          <div class="muted" style="font-size:12px">${esc(rejectedSummaryReason)}</div>
+        </div>`}
+        ${rejectedHtml}
       `;
     }
 
