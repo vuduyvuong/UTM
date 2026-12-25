@@ -26,6 +26,24 @@ def test_px4_gazebo_live_engine_overrides_telemetry_when_link_is_fresh():
     # Use high ephemeral ports and avoid conflicting with live 14540
     engine = PX4GazeboLiveEngine(ports=[19540, 19541])
     try:
+        # Live PX4 mode must NOT spawn hardcoded mock uav-1/uav-2
+        assert engine.uavs == {}
+
+        # Register a real Khối 1 UAV
+        engine.register_flight_plan(
+            {
+                "eventId": "evt-test-1234",
+                "flightPlan": {
+                    "flightId": "FP-REAL-1234",
+                    "serialNumber": "1234",
+                    "waypoints": [
+                        {"name": "WP1", "latitude": 16.054, "longitude": 108.2305, "altitude": 60},
+                        {"name": "WP2", "latitude": 16.062, "longitude": 108.2250, "altitude": 60},
+                    ],
+                },
+            }
+        )
+
         link = engine.links[19540]
         # Simulate incoming live MAVLink telemetry from PX4 Gazebo
         with link._lock:
@@ -45,7 +63,7 @@ def test_px4_gazebo_live_engine_overrides_telemetry_when_link_is_fresh():
             link.state.battery_percent = 91.0
 
         packets = engine.step(0.1)
-        uav1_pkt = next(p for p in packets if p["uav_id"] == "uav-1")
+        uav1_pkt = next(p for p in packets if p["uav_id"] == "1234")
         assert "PX4_GAZEBO_LIVE" in uav1_pkt["simulator_source"]["engine"]
         assert uav1_pkt["position"]["latitude"] == 16.0625
         assert uav1_pkt["position"]["longitude"] == 108.2255
@@ -55,6 +73,6 @@ def test_px4_gazebo_live_engine_overrides_telemetry_when_link_is_fresh():
 
         status = engine.get_live_link_status()
         assert status["ports"]["19540"]["fresh"] is True
-        assert status["uav_port_map"]["uav-1"] == 19540
+        assert status["uav_port_map"]["1234"] == 19540
     finally:
         engine.close()

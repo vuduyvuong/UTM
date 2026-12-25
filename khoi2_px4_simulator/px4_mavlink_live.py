@@ -495,6 +495,9 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
 
     def __init__(self, ports: Optional[List[int]] = None, bind_host: str = "0.0.0.0") -> None:
         super().__init__()
+        # In real PX4 + Gazebo mode, remove hardcoded mock uav-1/uav-2 so only real UAVs
+        # approved/synced from Khối 1 (:8080) fly and appear in Khối 4 (:3000) & Khối 5 (:8002).
+        self.uavs.clear()
         self.source_mode = "PX4_GAZEBO_LIVE"
         self.gazebo_world = "danang_city_uav_world.sdf"
         env_ports = _parse_mavlink_ports(os.environ.get("PX4_MAVLINK_PORTS", "14540,14541"))
