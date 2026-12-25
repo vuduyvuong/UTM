@@ -28,9 +28,11 @@ from pydantic import BaseModel, Field
 
 from .db_store import Khoi2SQLiteStore
 from .mavlink_bridge import PX4SitlEngine
+from .px4_mavlink_live import PX4GazeboLiveEngine
 
 DASHBOARD_HTML_PATH = Path(__file__).resolve().parent / "dashboard.html"
 DANANG_CITY_JS_PATH = Path(__file__).resolve().parent / "danang_city_3d.js"
+KHOI2_SIM_BACKEND = os.environ.get("KHOI2_SIM_BACKEND", "builtin_6dof").strip().lower()
 
 
 def _resolve_danang_map_dir() -> Optional[Path]:
@@ -50,7 +52,9 @@ def _resolve_danang_map_dir() -> Optional[Path]:
 DANANG_MAP_DIR = _resolve_danang_map_dir()
 
 store = Khoi2SQLiteStore()
-engine = PX4SitlEngine()
+engine: PX4SitlEngine = (
+    PX4GazeboLiveEngine() if KHOI2_SIM_BACKEND in ("px4_gazebo", "px4_live", "gazebo") else PX4SitlEngine()
+)
 active_session = store.create_session(
     title="Phiên mô phỏng PX4 SITL & Gazebo Đà Nẵng (Live)",
     source_mode=engine.source_mode,
@@ -141,6 +145,8 @@ async def lifespan(app: FastAPI):
             _bg_task.cancel()
         if _sync_task:
             _sync_task.cancel()
+        if hasattr(engine, "close"):
+            engine.close()
 
 
 app = FastAPI(
@@ -324,6 +330,43 @@ async def trigger_sync_from_vuong() -> Dict[str, Any]:
     """Triggers immediate sync of registered drones & active plans from Vương (Khối 1 :8080)."""
     synced = await _sync_uavs_from_vuong()
     return {"synced": synced, "total_uavs": list(engine.uavs.keys())}
+
+
+@app.get("/api/px4-live/status")
+async def get_px4_live_status() -> Dict[str, Any]:
+    """Returns real PX4 SITL + Gazebo MAVLink link status (ports, armed, GPS, mode)."""
+    if isinstance(engine, PX4GazeboLiveEngine):
+        return engine.get_live_link_status()
+    return {
+        "backend": engine.source_mode,
+        "live_gazebo_enabled": False,
+        "hint": "Set KHOI2_SIM_BACKEND=px4_gazebo to connect to real PX4 SITL + Gazebo.",
+    }
+
+
+@app.post("/api/px4-live/upload-mission/{uav_id}")
+async def upload_mission_to_px4(uav_id: str, auto_start: bool = True) -> Dict[str, Any]:
+    """Uploads the UAV's current 4D waypoints to its bound PX4 Gazebo instance and starts AUTO.MISSION."""
+    if not isinstance(engine, PX4GazeboLiveEngine):
+        raise HTTPException(
+            status_code=400,
+            detail="Khối 2 đang chạy chế độ builtin_6dof. Bật KHOI2_SIM_BACKEND=px4_gazebo để nạp mission lên PX4 thật.",
+        )
+    uav = engine.uavs.get(uav_id)
+    if uav is None:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy UAV '{uav_id}'")
+    link = engine._resolve_link_for_uav(uav_id)
+    if link is None or not link.state.connected:
+        raise HTTPException(status_code=503, detail=f"Chưa có kết nối MAVLink sống từ PX4 Gazebo cho '{uav_id}'")
+    ok = await asyncio.to_thread(link.upload_and_start_mission, list(uav.waypoints), auto_start)
+    if not ok:
+        raise HTTPException(status_code=502, detail="PX4 từ chối hoặc timeout khi nhận danh sách waypoint")
+    return {
+        "status": "MISSION_STARTED" if auto_start else "MISSION_UPLOADED",
+        "uav_id": uav_id,
+        "udp_port": link.udp_port,
+        "waypoint_count": len(uav.waypoints),
+    }
 
 
 @app.post("/api/integration/flight-plans")
