@@ -511,7 +511,7 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
         for link in self.links.values():
             link.stop()
 
-    def _resolve_link_for_uav(self, uav_id: str) -> Optional[LivePX4Link]:
+    def _resolve_link_for_uav(self, uav_id: str, prefer_takeover: bool = False) -> Optional[LivePX4Link]:
         if uav_id in self._uav_port_map:
             return self.links.get(self._uav_port_map[uav_id])
         # Auto-assign first free port in deterministic order
@@ -520,6 +520,18 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
             if port not in used_ports:
                 self._uav_port_map[uav_id] = port
                 return self.links[port]
+        # If all ports are held by default placeholder UAVs (uav-1 / uav-2), reassign to real Khối 1 UAV
+        if prefer_takeover:
+            for holder_id, port in list(self._uav_port_map.items()):
+                holder = self.uavs.get(holder_id)
+                is_placeholder = holder_id in ("uav-1", "uav-2") and (
+                    holder is None or str(holder.flight_plan_id).startswith("FP-DANANG-UAV")
+                )
+                if is_placeholder:
+                    del self._uav_port_map[holder_id]
+                    self._uav_port_map[uav_id] = port
+                    logger.info("Reassigned live PX4 UDP:%d from placeholder '%s' -> real UAV '%s'", port, holder_id, uav_id)
+                    return self.links[port]
         return None
 
     def get_live_link_status(self) -> Dict[str, Any]:
@@ -542,11 +554,26 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
             "uav_port_map": dict(self._uav_port_map),
         }
 
+    def sync_registered_uavs(self, vuong_uavs: List[Dict[str, Any]]) -> List[str]:
+        added = super().sync_registered_uavs(vuong_uavs)
+        for serial in added:
+            uav = self.uavs.get(serial)
+            if uav is None or not uav.armed or not uav.waypoints:
+                continue
+            link = self._resolve_link_for_uav(serial, prefer_takeover=True)
+            if link is not None and link.state.connected:
+                threading.Thread(
+                    target=link.upload_and_start_mission,
+                    args=(list(uav.waypoints), True),
+                    daemon=True,
+                ).start()
+        return added
+
     def register_flight_plan(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         result = super().register_flight_plan(payload)
         uav_id = result["uav_id"]
         uav = self.uavs.get(uav_id)
-        link = self._resolve_link_for_uav(uav_id)
+        link = self._resolve_link_for_uav(uav_id, prefer_takeover=True)
         if uav is not None and link is not None and link.state.connected:
             threading.Thread(
                 target=link.upload_and_start_mission,

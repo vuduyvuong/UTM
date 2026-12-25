@@ -355,7 +355,7 @@ async def upload_mission_to_px4(uav_id: str, auto_start: bool = True) -> Dict[st
     uav = engine.uavs.get(uav_id)
     if uav is None:
         raise HTTPException(status_code=404, detail=f"Không tìm thấy UAV '{uav_id}'")
-    link = engine._resolve_link_for_uav(uav_id)
+    link = engine._resolve_link_for_uav(uav_id, prefer_takeover=True)
     if link is None or not link.state.connected:
         raise HTTPException(status_code=503, detail=f"Chưa có kết nối MAVLink sống từ PX4 Gazebo cho '{uav_id}'")
     ok = await asyncio.to_thread(link.upload_and_start_mission, list(uav.waypoints), auto_start)
