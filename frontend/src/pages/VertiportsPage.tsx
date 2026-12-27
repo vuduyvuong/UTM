@@ -10,6 +10,21 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { toast } from '@/components/ui/toast'
 
+const RUNWAY_DIR_OPTIONS = [
+  { value: '0', label: 'Bắc – Nam (0°)' },
+  { value: '45', label: 'Đông Bắc – Tây Nam (45°)' },
+  { value: '90', label: 'Đông – Tây (90°)' },
+  { value: '135', label: 'Đông Nam – Tây Bắc (135°)' },
+]
+
+function formatDirectionLabel(deg: number): string {
+  const norm = ((Math.round(deg) % 180) + 180) % 180
+  if (norm < 23 || norm >= 158) return 'Bắc – Nam'
+  if (norm < 68) return 'Đông Bắc – Tây Nam'
+  if (norm < 113) return 'Đông – Tây'
+  return 'Đông Nam – Tây Bắc'
+}
+
 const PAD_TYPE_LABELS: Record<string, string> = {
   ROOFTOP_MULTIROTOR: 'Nóc tòa nhà (Đa cánh quạt)',
   GROUND_FIXED_WING: 'Mặt đất / Đường băng (Cánh bằng)',
@@ -486,15 +501,27 @@ export function VertiportsPage({
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium">Góc hướng sân / đường băng (°)</label>
-                  <Input type="number" step="1" value={yawDeg} onChange={(e) => setYawDeg(e.target.value)} />
-                </div>
+                {padType !== 'ROOFTOP_MULTIROTOR' && (
+                  <div>
+                    <label className="mb-1 block text-xs font-medium">Hướng đường băng chạy đà</label>
+                    <select
+                      className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                      value={yawDeg}
+                      onChange={(e) => setYawDeg(e.target.value)}
+                    >
+                      {RUNWAY_DIR_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div>
                   <label className="mb-1 block text-xs font-medium">Tải trọng UAV tối đa (kg)</label>
                   <Input type="number" step="1" min="1" value={maxUavWeightKg} onChange={(e) => setMaxUavWeightKg(e.target.value)} />
                 </div>
-                <div>
+                <div className={padType === 'ROOFTOP_MULTIROTOR' ? 'md:col-span-2' : ''}>
                   <label className="mb-1 block text-xs font-medium">Mô tả kỹ thuật / ghi chú an toàn</label>
                   <Input
                     placeholder="Hướng tiếp cận, chướng ngại vật, đèn báo..."
@@ -601,8 +628,10 @@ export function VertiportsPage({
                           <div>
                             {r.widthM} × {r.lengthM} m
                           </div>
-                          <div className="text-muted-foreground">
-                            Yaw {r.yawDeg}° · {r.capacity} UAV
+                          <div className="font-sans text-muted-foreground">
+                            {r.padType === 'ROOFTOP_MULTIROTOR'
+                              ? `Sức chứa ${r.capacity} UAV`
+                              : `Hướng ${formatDirectionLabel(r.yawDeg)} · ${r.capacity} UAV`}
                           </div>
                         </td>
                         <td className="py-2.5 pr-3">
