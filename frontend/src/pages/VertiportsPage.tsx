@@ -1,5 +1,7 @@
 import * as React from 'react'
-import { CheckCircle2, MapPin, Plus, RefreshCw, Trash2, XCircle } from 'lucide-react'
+import * as maplibregl from 'maplibre-gl'
+import 'maplibre-gl/dist/maplibre-gl.css'
+import { CheckCircle2, LocateFixed, MapPin, Plus, RefreshCw, Search, Trash2, XCircle } from 'lucide-react'
 import { api } from '@/lib/api'
 import type { UserAccount, VertiportRow } from '@/types/utm'
 import { Badge } from '@/components/ui/badge'
@@ -18,6 +20,210 @@ const STATUS_BADGE: Record<string, { label: string; className: string }> = {
   APPROVED: { label: 'Đã duyệt', className: 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30' },
   PENDING: { label: 'Chờ duyệt', className: 'bg-amber-500/15 text-amber-600 border-amber-500/30' },
   REJECTED: { label: 'Từ chối', className: 'bg-rose-500/15 text-rose-600 border-rose-500/30' },
+}
+
+const OSM_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    osm: {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '© OpenStreetMap',
+    },
+  },
+  layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm' }],
+}
+
+function VertiportMapPicker({
+  lat,
+  lng,
+  existingPads,
+  onPick,
+}: {
+  lat: number
+  lng: number
+  existingPads: VertiportRow[]
+  onPick: (nextLat: number, nextLng: number, resolvedAddress?: string) => void
+}) {
+  const containerRef = React.useRef<HTMLDivElement | null>(null)
+  const mapRef = React.useRef<maplibregl.Map | null>(null)
+  const markerRef = React.useRef<maplibregl.Marker | null>(null)
+  const existingMarkersRef = React.useRef<maplibregl.Marker[]>([])
+  const [searchText, setSearchText] = React.useState('')
+  const [searching, setSearching] = React.useState(false)
+
+  const reverseGeocode = React.useCallback(async (la: number, lo: number): Promise<string | undefined> => {
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${la}&lon=${lo}&zoom=17&addressdetails=1`,
+        { headers: { 'Accept-Language': 'vi' } },
+      )
+      if (!res.ok) return undefined
+      const data = await res.json()
+      if (data?.display_name) {
+        return String(data.display_name).split(',').slice(0, 3).join(', ').trim()
+      }
+    } catch {
+      // ignore offline reverse geocode failure
+    }
+    return undefined
+  }, [])
+
+  React.useEffect(() => {
+    if (!containerRef.current || mapRef.current) return
+    const map = new maplibregl.Map({
+      container: containerRef.current,
+      style: OSM_STYLE,
+      center: [lng, lat],
+      zoom: 13.5,
+      maxBounds: [
+        [107.88, 15.90],
+        [108.38, 16.24],
+      ],
+    })
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right')
+
+    const marker = new maplibregl.Marker({ color: '#e11d48', draggable: true })
+      .setLngLat([lng, lat])
+      .addTo(map)
+
+    marker.on('dragend', async () => {
+      const pos = marker.getLngLat()
+      const addr = await reverseGeocode(pos.lat, pos.lng)
+      onPick(Number(pos.lat.toFixed(6)), Number(pos.lng.toFixed(6)), addr)
+    })
+
+    map.on('click', async (e) => {
+      const { lat: clat, lng: clng } = e.lngLat
+      marker.setLngLat([clng, clat])
+      const addr = await reverseGeocode(clat, clng)
+      onPick(Number(clat.toFixed(6)), Number(clng.toFixed(6)), addr)
+    })
+
+    mapRef.current = map
+    markerRef.current = marker
+
+    return () => {
+      existingMarkersRef.current.forEach((m) => m.remove())
+      existingMarkersRef.current = []
+      map.remove()
+      mapRef.current = null
+      markerRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  React.useEffect(() => {
+    if (markerRef.current) {
+      markerRef.current.setLngLat([lng, lat])
+    }
+  }, [lat, lng])
+
+  React.useEffect(() => {
+    const map = mapRef.current
+    if (!map) return
+    existingMarkersRef.current.forEach((m) => m.remove())
+    existingMarkersRef.current = existingPads
+      .filter((p) => p.approvalStatus === 'APPROVED')
+      .map((p) => {
+        const el = document.createElement('div')
+        el.title = `${p.name} (${p.code})`
+        el.style.width = '12px'
+        el.style.height = '12px'
+        el.style.borderRadius = '9999px'
+        el.style.background = '#0284c7'
+        el.style.border = '2px solid #ffffff'
+        el.style.boxShadow = '0 1px 4px rgba(0,0,0,0.4)'
+        return new maplibregl.Marker({ element: el }).setLngLat([p.longitude, p.latitude]).addTo(map)
+      })
+  }, [existingPads])
+
+  async function handleSearch() {
+    const q = searchText.trim()
+    if (!q) return
+    setSearching(true)
+    try {
+      const query = q.toLowerCase().includes('đà nẵng') || q.toLowerCase().includes('da nang') ? q : `${q}, Đà Nẵng`
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`,
+        { headers: { 'Accept-Language': 'vi' } },
+      )
+      const list = await res.json()
+      if (!Array.isArray(list) || list.length === 0) {
+        toast.add({ title: 'Không tìm thấy địa điểm này tại Đà Nẵng', type: 'info' })
+        return
+      }
+      const hit = list[0]
+      const nLat = Number(Number(hit.lat).toFixed(6))
+      const nLng = Number(Number(hit.lon).toFixed(6))
+      const shortAddr = String(hit.display_name || q).split(',').slice(0, 3).join(', ').trim()
+      mapRef.current?.flyTo({ center: [nLng, nLat], zoom: 16 })
+      markerRef.current?.setLngLat([nLng, nLat])
+      onPick(nLat, nLng, shortAddr)
+    } catch {
+      toast.add({ title: 'Không tìm được địa chỉ (kiểm tra kết nối mạng)', type: 'error' })
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  function handleUseGps() {
+    if (!navigator.geolocation) {
+      toast.add({ title: 'Trình duyệt không hỗ trợ GPS', type: 'error' })
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const nLat = Number(pos.coords.latitude.toFixed(6))
+        const nLng = Number(pos.coords.longitude.toFixed(6))
+        mapRef.current?.flyTo({ center: [nLng, nLat], zoom: 16 })
+        markerRef.current?.setLngLat([nLng, nLat])
+        const addr = await reverseGeocode(nLat, nLng)
+        onPick(nLat, nLng, addr)
+        toast.add({ title: 'Đã lấy vị trí GPS hiện tại', type: 'success' })
+      },
+      () => toast.add({ title: 'Không lấy được vị trí GPS (hãy cấp quyền vị trí)', type: 'error' }),
+    )
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Input
+            placeholder="Tìm địa chỉ, tên đường, khu vực Đà Nẵng (vd: Hòa Xuân, Cầu Rồng)..."
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void handleSearch()
+              }
+            }}
+          />
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={() => void handleSearch()} disabled={searching}>
+          <Search className="mr-1.5 size-3.5" />
+          {searching ? 'Đang tìm...' : 'Tìm địa điểm'}
+        </Button>
+        <Button type="button" variant="outline" size="sm" onClick={handleUseGps}>
+          <LocateFixed className="mr-1.5 size-3.5" />
+          Vị trí của tôi (GPS)
+        </Button>
+      </div>
+      <div
+        ref={containerRef}
+        className="h-64 w-full overflow-hidden rounded-lg border"
+      />
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>Click trực tiếp lên bản đồ hoặc kéo ghim đỏ để chọn đúng vị trí nhà/tòa nhà làm sân đáp.</span>
+        <span className="font-mono text-foreground">
+          Tọa độ đã chọn: {lat.toFixed(5)}, {lng.toFixed(5)}
+        </span>
+      </div>
+    </div>
+  )
 }
 
 export function VertiportsPage({
@@ -40,15 +246,15 @@ export function VertiportsPage({
   const [code, setCode] = React.useState('')
   const [name, setName] = React.useState('')
   const [padType, setPadType] = React.useState('ROOFTOP_MULTIROTOR')
-  const [latitude, setLatitude] = React.useState('16.0612')
-  const [longitude, setLongitude] = React.useState('108.2245')
+  const [latitude, setLatitude] = React.useState(16.0612)
+  const [longitude, setLongitude] = React.useState(108.2245)
   const [elevationM, setElevationM] = React.useState('18')
   const [widthM, setWidthM] = React.useState('14')
   const [lengthM, setLengthM] = React.useState('14')
   const [yawDeg, setYawDeg] = React.useState('0')
   const [maxUavWeightKg, setMaxUavWeightKg] = React.useState('25')
   const [capacity, setCapacity] = React.useState('2')
-  const [address, setAddress] = React.useState('')
+  const [address, setAddress] = React.useState('Khu vực Cầu Rồng, Đà Nẵng')
   const [description, setDescription] = React.useState('')
 
   const loadData = React.useCallback(async () => {
@@ -105,8 +311,8 @@ export function VertiportsPage({
         code: code.trim() || undefined,
         name: name.trim(),
         padType,
-        latitude: Number(latitude),
-        longitude: Number(longitude),
+        latitude,
+        longitude,
         elevationM: Number(elevationM),
         widthM: Number(widthM),
         lengthM: Number(lengthM),
@@ -122,7 +328,6 @@ export function VertiportsPage({
       })
       setCode('')
       setName('')
-      setAddress('')
       setDescription('')
       setShowForm(false)
       await loadData()
@@ -193,7 +398,6 @@ export function VertiportsPage({
 
   return (
     <div className="space-y-4">
-      {/* Top Action & Filter Bar */}
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -202,7 +406,7 @@ export function VertiportsPage({
               Danh mục & Đăng ký Sân đáp UAV (Vertiports)
             </CardTitle>
             <CardDescription>
-              Quản lý bãi cất/hạ cánh trên nóc tòa nhà, bãi đáp mặt đất và đường băng cho UAV cánh bằng ({approvedCount} đã duyệt · {pendingCount} chờ duyệt).
+              Chọn vị trí trực tiếp trên bản đồ để đăng ký bãi cất/hạ cánh trên nóc nhà, mặt đất hoặc đường băng cánh bằng ({approvedCount} đã duyệt · {pendingCount} chờ duyệt).
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
@@ -219,82 +423,88 @@ export function VertiportsPage({
 
         {showForm && (
           <CardContent className="border-t pt-4">
-            <form onSubmit={(e) => void handleSubmit(e)} className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium">Tên sân đáp *</label>
-                <Input
-                  placeholder="Vd: Bãi đáp nóc Tòa nhà FPT / Đường băng Hòa Xuân"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">Mã sân đáp (để trống tự sinh)</label>
-                <Input placeholder="Vd: VP-DN-NEW01" value={code} onChange={(e) => setCode(e.target.value)} />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">Loại sân đáp *</label>
-                <select
-                  className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                  value={padType}
-                  onChange={(e) => handlePadTypeChange(e.target.value)}
-                >
-                  <option value="ROOFTOP_MULTIROTOR">Nóc tòa nhà (Đa cánh quạt)</option>
-                  <option value="GROUND_FIXED_WING">Mặt đất / Đường băng (UAV cánh bằng)</option>
-                  <option value="VTOL_HYBRID">Sân đáp VTOL / Lai</option>
-                </select>
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+              {/* Interactive 2D Map Location Picker */}
+              <VertiportMapPicker
+                lat={latitude}
+                lng={longitude}
+                existingPads={rows}
+                onPick={(nextLat, nextLng, resolvedAddress) => {
+                  setLatitude(nextLat)
+                  setLongitude(nextLng)
+                  if (resolvedAddress) setAddress(resolvedAddress)
+                }}
+              />
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Tên sân đáp *</label>
+                  <Input
+                    placeholder="Vd: Sân đáp Hòa Xuân / Nóc tòa nhà FPT"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Địa chỉ / Khu vực (tự điền từ bản đồ)</label>
+                  <Input
+                    placeholder="Chọn trên bản đồ hoặc nhập địa chỉ..."
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Loại sân đáp *</label>
+                  <select
+                    className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                    value={padType}
+                    onChange={(e) => handlePadTypeChange(e.target.value)}
+                  >
+                    <option value="ROOFTOP_MULTIROTOR">Nóc tòa nhà (Đa cánh quạt)</option>
+                    <option value="GROUND_FIXED_WING">Mặt đất / Đường băng (UAV cánh bằng)</option>
+                    <option value="VTOL_HYBRID">Sân đáp VTOL / Lai</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Mã sân đáp (để trống tự sinh)</label>
+                  <Input placeholder="Vd: VP-HX-01" value={code} onChange={(e) => setCode(e.target.value)} />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Chiều rộng × Chiều dài (m)</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input type="number" step="0.5" min="4" value={widthM} onChange={(e) => setWidthM(e.target.value)} title="Chiều rộng (m)" />
+                    <Input type="number" step="0.5" min="4" value={lengthM} onChange={(e) => setLengthM(e.target.value)} title="Chiều dài (m)" />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Cao độ sân (m) · Sức chứa (UAV)</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input type="number" step="0.5" value={elevationM} onChange={(e) => setElevationM(e.target.value)} title="Cao độ mặt sân (m)" />
+                    <Input type="number" step="1" min="1" max="50" value={capacity} onChange={(e) => setCapacity(e.target.value)} title="Sức chứa UAV" />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Góc hướng sân / đường băng (°)</label>
+                  <Input type="number" step="1" value={yawDeg} onChange={(e) => setYawDeg(e.target.value)} />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Tải trọng UAV tối đa (kg)</label>
+                  <Input type="number" step="1" min="1" value={maxUavWeightKg} onChange={(e) => setMaxUavWeightKg(e.target.value)} />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium">Mô tả kỹ thuật / ghi chú an toàn</label>
+                  <Input
+                    placeholder="Hướng tiếp cận, chướng ngại vật, đèn báo..."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-medium">Vĩ độ (Latitude WGS84) *</label>
-                <Input type="number" step="0.000001" value={latitude} onChange={(e) => setLatitude(e.target.value)} required />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">Kinh độ (Longitude WGS84) *</label>
-                <Input type="number" step="0.000001" value={longitude} onChange={(e) => setLongitude(e.target.value)} required />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">Cao độ mặt sân (m AGL)</label>
-                <Input type="number" step="0.1" value={elevationM} onChange={(e) => setElevationM(e.target.value)} />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium">Chiều rộng (m)</label>
-                <Input type="number" step="0.5" min="4" value={widthM} onChange={(e) => setWidthM(e.target.value)} />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">Chiều dài (m)</label>
-                <Input type="number" step="0.5" min="4" value={lengthM} onChange={(e) => setLengthM(e.target.value)} />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">Góc hướng sân / đường băng (°)</label>
-                <Input type="number" step="1" value={yawDeg} onChange={(e) => setYawDeg(e.target.value)} />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-medium">Tải trọng UAV tối đa (kg)</label>
-                <Input type="number" step="1" min="1" value={maxUavWeightKg} onChange={(e) => setMaxUavWeightKg(e.target.value)} />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">Sức chứa (số UAV đỗ)</label>
-                <Input type="number" step="1" min="1" max="50" value={capacity} onChange={(e) => setCapacity(e.target.value)} />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium">Địa chỉ / Khu vực</label>
-                <Input placeholder="Vd: Hải Châu, Đà Nẵng" value={address} onChange={(e) => setAddress(e.target.value)} />
-              </div>
-
-              <div className="md:col-span-3">
-                <label className="mb-1 block text-xs font-medium">Mô tả kỹ thuật / ghi chú an toàn</label>
-                <Input
-                  placeholder="Thông tin tiếp cận, chướng ngại vật lân cận, đèn dẫn đường..."
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 md:col-span-3">
+              <div className="flex items-center justify-end gap-2">
                 <Button type="button" variant="outline" size="sm" onClick={() => setShowForm(false)}>
                   Hủy
                 </Button>
@@ -342,7 +552,7 @@ export function VertiportsPage({
                 <tr className="border-b text-left text-xs uppercase text-muted-foreground">
                   <th className="py-2 pr-3">Mã / Tên sân đáp</th>
                   <th className="py-2 pr-3">Loại</th>
-                  <th className="py-2 pr-3">Tọa độ & Cao độ</th>
+                  <th className="py-2 pr-3">Vị trí & Cao độ</th>
                   <th className="py-2 pr-3">Kích thước / Hướng</th>
                   <th className="py-2 pr-3">Trạng thái</th>
                   <th className="py-2 text-right">Thao tác</th>
