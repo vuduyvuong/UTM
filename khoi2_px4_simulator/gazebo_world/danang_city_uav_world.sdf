@@ -26,6 +26,72 @@
       <render_engine>ogre2</render_engine>
     </plugin>
 
+    <!-- Pre-positioned GUI camera looking directly at x500_0 on the elevated Vertiport pad -->
+    <gui fullscreen="false">
+      <plugin filename="MinimalScene" name="3D View">
+        <gz-gui>
+          <title>3D View</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="string" key="state">docked</property>
+        </gz-gui>
+        <engine>ogre2</engine>
+        <scene>scene</scene>
+        <ambient_light>0.65 0.68 0.72 1</ambient_light>
+        <background_color>0.68 0.84 0.96 1</background_color>
+        <camera_pose>-10 -10 24 0 0.48 0.785</camera_pose>
+        <camera_clip>
+          <near>0.25</near>
+          <far>25000</far>
+        </camera_clip>
+      </plugin>
+      <plugin filename="GzSceneManager" name="Scene Manager">
+        <gz-gui>
+          <property key="resizable" type="bool">false</property>
+          <property key="width" type="double">5</property>
+          <property key="height" type="double">5</property>
+          <property key="state" type="string">floating</property>
+          <property key="showTitleBar" type="bool">false</property>
+        </gz-gui>
+      </plugin>
+      <plugin filename="InteractiveViewControl" name="Interactive view control">
+        <gz-gui>
+          <property key="resizable" type="bool">false</property>
+          <property key="width" type="double">5</property>
+          <property key="height" type="double">5</property>
+          <property key="state" type="string">floating</property>
+          <property key="showTitleBar" type="bool">false</property>
+        </gz-gui>
+      </plugin>
+      <plugin filename="CameraTracking" name="Camera Tracking">
+        <gz-gui>
+          <property key="resizable" type="bool">false</property>
+          <property key="width" type="double">5</property>
+          <property key="height" type="double">5</property>
+          <property key="state" type="string">floating</property>
+          <property key="showTitleBar" type="bool">false</property>
+        </gz-gui>
+      </plugin>
+      <plugin filename="WorldControl" name="World control">
+        <gz-gui>
+          <title>World control</title>
+          <property type="bool" key="showTitleBar">false</property>
+          <property type="bool" key="resizable">false</property>
+          <property type="double" key="height">72</property>
+          <property type="double" key="width">121</property>
+          <property type="double" key="z">1</property>
+          <property type="string" key="state">floating</property>
+          <anchors target="3D View">
+            <line own="left" target="left"/>
+            <line own="bottom" target="bottom"/>
+          </anchors>
+        </gz-gui>
+        <play_pause>true</play_pause>
+        <step>true</step>
+        <start_paused>false</start_paused>
+      </plugin>
+      <plugin filename="EntityTree" name="Entity tree"/>
+    </gui>
+
     <gravity>0 0 -9.8</gravity>
     <magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
     <atmosphere type="adiabatic"/>
@@ -55,7 +121,7 @@
       <direction>-0.4 0.3 -0.85</direction>
     </light>
 
-    <!-- Fast flat ground collision plane (z = 0) so x500 spawns & lands smoothly at high RTF -->
+    <!-- Fast flat ground collision plane (z = 0) -->
     <model name="city_ground_collision">
       <static>true</static>
       <pose>0 0 -0.5 0 0 0</pose>
@@ -66,6 +132,35 @@
             <friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction>
           </surface>
         </collision>
+      </link>
+    </model>
+
+    <!-- Elevated Rooftop Vertiport Pad (top surface at z = 15.0m) so x500 always spawns in clear view above ground/houses -->
+    <model name="danang_vertiport_pad">
+      <static>true</static>
+      <pose>0 0 14.75 0 0 0</pose>
+      <link name="pad_link">
+        <collision name="col">
+          <geometry><box><size>24 24 0.5</size></box></geometry>
+          <surface>
+            <friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction>
+          </surface>
+        </collision>
+        <visual name="pad_surface">
+          <geometry><box><size>24 24 0.5</size></box></geometry>
+          <material>
+            <ambient>0.14 0.19 0.28 1</ambient>
+            <diffuse>0.18 0.24 0.36 1</diffuse>
+          </material>
+        </visual>
+        <visual name="pad_ring">
+          <pose>0 0 0.26 0 0 0</pose>
+          <geometry><cylinder><radius>6.0</radius><length>0.03</length></cylinder></geometry>
+          <material>
+            <ambient>0.95 0.75 0.12 1</ambient>
+            <diffuse>0.98 0.80 0.15 1</diffuse>
+          </material>
+        </visual>
       </link>
     </model>
 

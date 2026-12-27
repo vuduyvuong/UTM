@@ -68,32 +68,32 @@ cd "$PX4_DIR"
 
 if [ "$NUM_UAVS" -eq 1 ]; then
   if [ "$HEADLESS" = "1" ]; then
-    HEADLESS=1 PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,0,0.2,0,0,0" \
+    HEADLESS=1 PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,0,15.2,0,0,0" \
       make px4_sitl gz_x500
   else
-    PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,0,0.2,0,0,0" \
+    PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,0,15.2,0,0,0" \
       make px4_sitl gz_x500
   fi
 else
   # Multi-UAV: launch instance 0 first (starts Gazebo server/GUI), then instances 1..N-1
   for ((i=0; i<NUM_UAVS; i++)); do
-    y_offset=$((i * 12))
-    echo "  -> Spawning x500_${i} at pose (0, ${y_offset}, 0.2) on MAVLink UDP $((14540 + i))"
+    y_offset=$(( (i - 1) * 4 ))
+    echo "  -> Spawning x500_${i} at pose (0, ${y_offset}, 15.2) on MAVLink UDP $((14540 + i))"
     if [ "$i" -eq 0 ]; then
       if [ "$HEADLESS" = "1" ]; then
         HEADLESS=1 PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL=gz_x500 \
-          PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,${y_offset},0.2,0,0,0" \
+          PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,${y_offset},15.2,0,0,0" \
           "$PX4_DIR/build/px4_sitl_default/bin/px4" -i 0 &
       else
         PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL=gz_x500 \
-          PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,${y_offset},0.2,0,0,0" \
+          PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,${y_offset},15.2,0,0,0" \
           "$PX4_DIR/build/px4_sitl_default/bin/px4" -i 0 &
       fi
       PIDS+=($!)
       sleep 8
     else
       PX4_GZ_STANDALONE=1 PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL=gz_x500 \
-        PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,${y_offset},0.2,0,0,0" \
+        PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,${y_offset},15.2,0,0,0" \
         "$PX4_DIR/build/px4_sitl_default/bin/px4" -i "$i" &
       PIDS+=($!)
       sleep 3
