@@ -1,13 +1,14 @@
-import { FileText, Plane, ShieldCheck, ShieldOff } from 'lucide-react'
+import { Crosshair, FileText, Plane, ShieldCheck, ShieldOff } from 'lucide-react'
 import type { DashboardSummary, TabId } from '@/types/utm'
 import { Card, CardContent } from '@/components/ui/card'
 
 interface KpiBarProps {
   summary: DashboardSummary | null
+  isStaff?: boolean
   onJump: (tab: TabId) => void
 }
 
-export function KpiBar({ summary, onJump }: KpiBarProps) {
+export function KpiBar({ summary, isStaff = true, onJump }: KpiBarProps) {
   const items: Array<{
     tab: TabId
     label: string
@@ -15,6 +16,13 @@ export function KpiBar({ summary, onJump }: KpiBarProps) {
     sub: string
     icon: typeof ShieldOff
   }> = [
+    {
+      tab: 'drones',
+      label: isStaff ? 'Phương tiện UAV' : 'UAV của tôi',
+      value: summary?.totalDrones ?? 0,
+      sub: `${summary?.pendingDrones ?? 0} chờ duyệt UVIN`,
+      icon: Crosshair,
+    },
     {
       tab: 'geozones',
       label: 'Không phận (Geozones)',
@@ -31,22 +39,22 @@ export function KpiBar({ summary, onJump }: KpiBarProps) {
     },
     {
       tab: 'flights',
-      label: 'Kế hoạch bay',
+      label: isStaff ? 'Kế hoạch bay' : 'Kế hoạch bay của tôi',
       value: summary?.totalFlights ?? 0,
       sub: `${summary?.activeFlights ?? 0} đang bay · ${summary?.pendingFlights ?? 0} chờ duyệt`,
       icon: Plane,
     },
     {
       tab: 'logs',
-      label: 'Nhật ký hệ thống',
+      label: isStaff ? 'Nhật ký hệ thống' : 'Nhật ký của tôi',
       value: summary?.totalLogs ?? 0,
-      sub: 'Xem & xuất báo cáo',
+      sub: isStaff ? 'Xem & xuất báo cáo' : 'Lịch sử hoạt động',
       icon: FileText,
     },
   ]
 
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
       {items.map((item) => {
         const Icon = item.icon
         return (
@@ -54,11 +62,11 @@ export function KpiBar({ summary, onJump }: KpiBarProps) {
             key={item.tab}
             type="button"
             onClick={() => onJump(item.tab)}
-            className="cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl"
+            className="block h-full w-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-xl"
           >
-            <Card className="transition-colors hover:border-primary/40 hover:bg-accent/30">
-              <CardContent className="flex items-start justify-between gap-3 p-4">
-                <div className="flex flex-col gap-1">
+            <Card className="h-full w-full transition-colors hover:border-primary/40 hover:bg-accent/30">
+              <CardContent className="flex h-full items-start justify-between gap-3 p-4">
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <span className="text-xs font-medium text-muted-foreground">{item.label}</span>
                   <span className="text-2xl font-semibold tracking-tight tabular-nums">
                     {item.value}

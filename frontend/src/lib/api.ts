@@ -158,3 +158,13 @@ export const TARGET_LABELS: Record<string, string> = {
   SIMULATION: 'Mô phỏng',
   MONITORING: 'Giám sát',
 }
+
+export const ACTIVE_FILTER_LABELS: Record<string, string> = {
+  true: 'Đang hiệu lực',
+  false: 'Đã xóa mềm',
+}
+
+export const SORT_FILTER_LABELS: Record<string, string> = {
+  'created_at,desc': 'Mới tạo trước',
+  'created_at,asc': 'Cũ tạo trước',
+}

@@ -9,7 +9,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { api, formatLocalDateTime, formatTime, parseLocalUtcIso } from '@/lib/api'
+import { ACTIVE_FILTER_LABELS, api, formatLocalDateTime, formatTime, parseLocalUtcIso, SORT_FILTER_LABELS } from '@/lib/api'
 import type { Geozone, PageResponse, UserAccount } from '@/types/utm'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -44,9 +44,9 @@ import { toast } from '@/components/ui/toast'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { DataPagination } from '@/components/common/DataPagination'
 import { EmptyState } from '@/components/common/EmptyState'
-import { FilterPopover } from '@/components/common/FilterPopover'
 import { IconAction } from '@/components/common/IconAction'
 import { StatusBadge } from '@/components/common/StatusBadge'
+import { PageInspector } from '@/components/common/PageInspector'
 
 interface GeozonesPageProps {
   me: UserAccount
@@ -73,6 +73,7 @@ export function GeozonesPage({ me, onDataChanged }: GeozonesPageProps) {
   const isManager = me.role === 'MANAGER'
 
   const [rows, setRows] = React.useState<Geozone[]>([])
+  const [selectedZoneId, setSelectedZoneId] = React.useState<string | null>(null)
   const [page, setPage] = React.useState(0)
   const size = '10'
   const [sort, setSort] = React.useState('created_at,desc')
@@ -219,7 +220,11 @@ export function GeozonesPage({ me, onDataChanged }: GeozonesPageProps) {
     }
   }
 
+  const selectedZone = rows.find((row) => row.id === selectedZoneId) ?? rows[0]
+
   return (
+    <div className="flex flex-col gap-4">
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
     <Card>
       <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle className="text-base">Không phận &amp; Vùng cấm / hạn chế bay</CardTitle>
@@ -228,7 +233,7 @@ export function GeozonesPage({ me, onDataChanged }: GeozonesPageProps) {
             <RefreshCw />
           </IconAction>
           {isManager && (
-            <IconAction label="Thiết lập vùng mới" variant="default" onClick={openCreate}>
+            <IconAction label="Tạo vùng không phận" variant="default" onClick={openCreate}>
               <Plus />
             </IconAction>
           )}
@@ -262,7 +267,17 @@ export function GeozonesPage({ me, onDataChanged }: GeozonesPageProps) {
             }}
           >
             <SelectTrigger className="w-40">
-              <SelectValue />
+              <SelectValue>
+                {zoneTypeFilter === 'ALL'
+                  ? 'Tất cả loại vùng'
+                  : zoneTypeFilter === 'NFZ'
+                    ? 'NFZ · Cấm bay'
+                    : zoneTypeFilter === 'RESTRICTED'
+                      ? 'RESTRICTED · Hạn chế'
+                      : zoneTypeFilter === 'TFR_UVR'
+                        ? 'TFR_UVR · Khẩn cấp'
+                        : zoneTypeFilter}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -274,87 +289,74 @@ export function GeozonesPage({ me, onDataChanged }: GeozonesPageProps) {
             </SelectContent>
           </Select>
 
-          <FilterPopover
-            activeCount={
-              (categoryFilter !== 'ALL' ? 1 : 0) +
-              (isActive !== 'true' ? 1 : 0) +
-              (sort !== 'created_at,desc' ? 1 : 0)
-            }
-            onReset={() => {
-              setCategoryFilter('ALL')
-              setIsActive('true')
-              setSort('created_at,desc')
-              setPage(0)
+          <Select
+            value={categoryFilter}
+            onValueChange={(v) => {
+              if (v) {
+                setCategoryFilter(v)
+                setPage(0)
+              }
             }}
           >
-            <Field>
-              <FieldLabel className="text-xs">Tính chất vùng</FieldLabel>
-              <Select
-                value={categoryFilter}
-                onValueChange={(v) => {
-                  if (v) {
-                    setCategoryFilter(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="ALL">Tất cả tính chất</SelectItem>
-                    <SelectItem value="STATIC">STATIC · Tĩnh</SelectItem>
-                    <SelectItem value="DYNAMIC">DYNAMIC · Động</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel className="text-xs">Hiệu lực bản ghi</FieldLabel>
-              <Select
-                value={isActive}
-                onValueChange={(v) => {
-                  if (v) {
-                    setIsActive(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="true">Đang hiệu lực</SelectItem>
-                    <SelectItem value="false">Đã xóa mềm</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel className="text-xs">Sắp xếp</FieldLabel>
-              <Select
-                value={sort}
-                onValueChange={(v) => {
-                  if (v) {
-                    setSort(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
-                    <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-          </FilterPopover>
+            <SelectTrigger className="w-40">
+              <SelectValue>
+                {categoryFilter === 'ALL'
+                  ? 'Tất cả tính chất'
+                  : categoryFilter === 'STATIC'
+                    ? 'STATIC · Tĩnh'
+                    : categoryFilter === 'DYNAMIC'
+                      ? 'DYNAMIC · Động'
+                      : categoryFilter}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="ALL">Tất cả tính chất</SelectItem>
+                <SelectItem value="STATIC">STATIC · Tĩnh</SelectItem>
+                <SelectItem value="DYNAMIC">DYNAMIC · Động</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={isActive}
+            onValueChange={(v) => {
+              if (v) {
+                setIsActive(v)
+                setPage(0)
+              }
+            }}
+          >
+            <SelectTrigger className="w-40">
+              <SelectValue>{ACTIVE_FILTER_LABELS[isActive] ?? isActive}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="true">Đang hiệu lực</SelectItem>
+                <SelectItem value="false">Đã xóa mềm</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={sort}
+            onValueChange={(v) => {
+              if (v) {
+                setSort(v)
+                setPage(0)
+              }
+            }}
+          >
+            <SelectTrigger className="w-40">
+              <SelectValue>{SORT_FILTER_LABELS[sort] ?? sort}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
+                <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
 
           <IconAction
             label="Tìm kiếm"
@@ -373,8 +375,8 @@ export function GeozonesPage({ me, onDataChanged }: GeozonesPageProps) {
             <TableHeader>
               <TableRow>
                 <TableHead>Mã vùng / Loại</TableHead>
-                <TableHead>Tên &amp; Mô tả</TableHead>
-                <TableHead>Tâm / Bán kính / Trần bay</TableHead>
+                <TableHead>Tên vùng</TableHead>
+                <TableHead>Phạm vi bay</TableHead>
                 <TableHead className="text-right">Thao tác</TableHead>
               </TableRow>
             </TableHeader>
@@ -402,38 +404,20 @@ export function GeozonesPage({ me, onDataChanged }: GeozonesPageProps) {
                 rows.map((row) => {
                   const active = row.isActive && !row.deletedAt
                   return (
-                    <TableRow key={row.id}>
+                    <TableRow key={row.id} tabIndex={0} aria-selected={selectedZone?.id === row.id} onClick={() => setSelectedZoneId(row.id)} onKeyDown={(event) => event.key === 'Enter' && setSelectedZoneId(row.id)} className="cursor-pointer">
                       <TableCell>
-                        <div className="flex flex-col gap-1">
+                        <div className="flex items-center gap-2">
                           <span className="font-mono text-sm font-medium">{row.code}</span>
-                          <StatusBadge
-                            status={row.zoneType}
-                            label={`${row.zoneType} · ${row.category}`}
-                          />
+                          <StatusBadge status={row.zoneType} label={row.zoneType} />
                         </div>
                       </TableCell>
                       <TableCell>
-                        <div className="flex flex-col gap-0.5">
-                          <span className="font-medium">{row.name}</span>
-                          {row.description && (
-                            <span className="text-xs text-muted-foreground">{row.description}</span>
-                          )}
-                          <span className="text-xs text-muted-foreground">
-                            {row.effectiveFrom || row.effectiveTo
-                              ? `Hiệu lực: ${row.effectiveFrom ? formatTime(row.effectiveFrom) : '...'} → ${row.effectiveTo ? formatTime(row.effectiveTo) : '...'}`
-                              : 'Hiệu lực thường xuyên'}
-                          </span>
-                        </div>
+                        <span className="font-medium">{row.name}</span>
                       </TableCell>
                       <TableCell>
-                        <div className="flex flex-col gap-0.5 text-sm tabular-nums">
-                          <span>
-                            {row.centerLat}, {row.centerLng}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            Bán kính {row.radiusMeters} m · Trần {row.minAltitudeM}–{row.maxAltitudeM} m AGL
-                          </span>
-                        </div>
+                        <span className="text-sm tabular-nums text-muted-foreground">
+                          Bán kính {row.radiusMeters} m · {row.minAltitudeM}–{row.maxAltitudeM} m
+                        </span>
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center justify-end gap-1">
@@ -711,5 +695,25 @@ export function GeozonesPage({ me, onDataChanged }: GeozonesPageProps) {
         onConfirm={confirmState.action}
       />
     </Card>
+    {selectedZone && <PageInspector
+      title={selectedZone.name}
+      identity={selectedZone.code}
+      status={selectedZone.isActive ? 'Đang kích hoạt' : 'Tạm tắt'}
+      stats={[
+        { label: 'Loại vùng', value: selectedZone.zoneType },
+        { label: 'Bán kính', value: `${selectedZone.radiusMeters} m` },
+        { label: 'Độ cao min', value: `${selectedZone.minAltitudeM} m` },
+        { label: 'Độ cao max', value: `${selectedZone.maxAltitudeM} m` },
+      ]}
+      fields={[
+        { label: 'Tọa độ tâm', value: `${selectedZone.centerLat}, ${selectedZone.centerLng}` },
+        { label: 'Phân loại', value: selectedZone.category === 'DYNAMIC' ? 'Tạm thời / động' : 'Cố định' },
+        { label: 'Hiệu lực từ', value: selectedZone.effectiveFrom ? formatTime(selectedZone.effectiveFrom) : 'Vĩnh viễn' },
+        { label: 'Hiệu lực đến', value: selectedZone.effectiveTo ? formatTime(selectedZone.effectiveTo) : 'Không đặt thời hạn' },
+        { label: 'Lý do / mô tả', value: selectedZone.description || '' },
+      ]}
+    />}
+    </div>
+    </div>
   )
 }

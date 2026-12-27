@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { api, setUnauthorizedHandler } from '@/lib/api'
 import { ThemeProvider } from '@/lib/theme'
-import type { DashboardSummary, TabId, UserAccount } from '@/types/utm'
+import type { DashboardSummary, Drone, PageResponse, TabId, UserAccount } from '@/types/utm'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Toaster, toast } from '@/components/ui/toast'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -35,17 +35,76 @@ function AppContent() {
   const isStaff = me?.role === 'ADMIN' || me?.role === 'MANAGER'
 
   const loadSummary = React.useCallback(async () => {
-    if (!isStaff) {
+    if (!me) {
       setSummary(null)
       return
     }
+    if (!isStaff) {
+      try {
+        const [
+          myDrones,
+          myPendingDrones,
+          activeZones,
+          dynamicZones,
+          safetyConfigs,
+          myFlights,
+          myActiveFlights,
+          myPendingFlights,
+          myLogs,
+        ] = await Promise.all([
+          api<PageResponse<unknown>>(`/drones/owner/${me.id}?page=0&size=1&isActive=true`).catch(() => null),
+          api<PageResponse<unknown>>(
+            `/drones/owner/${me.id}?page=0&size=1&isActive=true&registrationStatus=PENDING`,
+          ).catch(() => null),
+          api<PageResponse<unknown>>('/geozones?page=0&size=1&isActive=true').catch(() => null),
+          api<PageResponse<unknown>>('/geozones?page=0&size=1&isActive=true&category=DYNAMIC').catch(
+            () => null,
+          ),
+          api<PageResponse<unknown>>('/safety-configs?page=0&size=1&isActive=true').catch(() => null),
+          api<PageResponse<unknown>>(`/flights/owner/${me.id}?page=0&size=1&isActive=true`).catch(
+            () => null,
+          ),
+          api<PageResponse<unknown>>(
+            `/flights/owner/${me.id}?page=0&size=1&isActive=true&status=ACTIVE`,
+          ).catch(() => null),
+          api<PageResponse<unknown>>(
+            `/flights/owner/${me.id}?page=0&size=1&isActive=true&status=PENDING`,
+          ).catch(() => null),
+          api<PageResponse<unknown>>('/logs/my?page=0&size=1&isActive=true').catch(() => null),
+        ])
+        setSummary({
+          totalDrones: myDrones?.totalElements ?? 0,
+          pendingDrones: myPendingDrones?.totalElements ?? 0,
+          activeGeozones: activeZones?.totalElements ?? 0,
+          dynamicGeozones: dynamicZones?.totalElements ?? 0,
+          activeSafetyConfigs: safetyConfigs?.totalElements ?? 0,
+          totalFlights: myFlights?.totalElements ?? 0,
+          activeFlights: myActiveFlights?.totalElements ?? 0,
+          pendingFlights: myPendingFlights?.totalElements ?? 0,
+          totalLogs: myLogs?.totalElements ?? 0,
+        })
+      } catch {
+        // ignore
+      }
+      return
+    }
     try {
-      const s = await api<DashboardSummary>('/dashboard/summary')
-      setSummary(s)
+      const [s, allDrones, pendingDrones] = await Promise.all([
+        api<DashboardSummary>('/dashboard/summary'),
+        api<PageResponse<Drone>>('/drones?page=0&size=1&isActive=true').catch(() => null),
+        api<PageResponse<Drone>>(
+          '/drones?page=0&size=1&isActive=true&registrationStatus=PENDING',
+        ).catch(() => null),
+      ])
+      setSummary({
+        ...s,
+        totalDrones: allDrones?.totalElements ?? s.totalDrones,
+        pendingDrones: pendingDrones?.totalElements ?? s.pendingDrones,
+      })
     } catch {
       // ignore
     }
-  }, [isStaff])
+  }, [me, isStaff])
 
   React.useEffect(() => {
     setUnauthorizedHandler(() => {

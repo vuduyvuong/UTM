@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { Pencil, Plus, RefreshCw, RotateCcw, Search, Sparkles, Trash2 } from 'lucide-react'
-import { api } from '@/lib/api'
+import { ACTIVE_FILTER_LABELS, api, SORT_FILTER_LABELS } from '@/lib/api'
 import type { PageResponse, SafetyConfig, UserAccount } from '@/types/utm'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -35,9 +35,9 @@ import { toast } from '@/components/ui/toast'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { DataPagination } from '@/components/common/DataPagination'
 import { EmptyState } from '@/components/common/EmptyState'
-import { FilterPopover } from '@/components/common/FilterPopover'
 import { IconAction } from '@/components/common/IconAction'
 import { StatusBadge } from '@/components/common/StatusBadge'
+import { PageInspector } from '@/components/common/PageInspector'
 
 interface SafetyPageProps {
   me: UserAccount
@@ -62,6 +62,7 @@ export function SafetyPage({ me, onDataChanged }: SafetyPageProps) {
   const isManager = me.role === 'MANAGER'
 
   const [rows, setRows] = React.useState<SafetyConfig[]>([])
+  const [selectedRuleId, setSelectedRuleId] = React.useState<string | null>(null)
   const [page, setPage] = React.useState(0)
   const size = '10'
   const [sort, setSort] = React.useState('created_at,desc')
@@ -180,7 +181,11 @@ export function SafetyPage({ me, onDataChanged }: SafetyPageProps) {
     }
   }
 
+  const selectedRule = rows.find((row) => row.id === selectedRuleId) ?? rows[0]
+
   return (
+    <div className="flex flex-col gap-4">
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
     <Card>
       <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle className="text-base">Tham số tách biệt &amp; Ngưỡng an toàn</CardTitle>
@@ -189,7 +194,7 @@ export function SafetyPage({ me, onDataChanged }: SafetyPageProps) {
             <RefreshCw />
           </IconAction>
           {isManager && (
-            <IconAction label="Thêm bộ ngưỡng an toàn" variant="default" onClick={openCreate}>
+            <IconAction label="Thêm quy tắc an toàn" variant="default" onClick={openCreate}>
               <Plus />
             </IconAction>
           )}
@@ -213,59 +218,45 @@ export function SafetyPage({ me, onDataChanged }: SafetyPageProps) {
               }}
             />
           </div>
-          <FilterPopover
-            activeCount={(isActive !== 'true' ? 1 : 0) + (sort !== 'created_at,desc' ? 1 : 0)}
-            onReset={() => {
-              setIsActive('true')
-              setSort('created_at,desc')
-              setPage(0)
+          <Select
+            value={isActive}
+            onValueChange={(v) => {
+              if (v) {
+                setIsActive(v)
+                setPage(0)
+              }
             }}
           >
-            <Field>
-              <FieldLabel className="text-xs">Hiệu lực bản ghi</FieldLabel>
-              <Select
-                value={isActive}
-                onValueChange={(v) => {
-                  if (v) {
-                    setIsActive(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="true">Đang hiệu lực</SelectItem>
-                    <SelectItem value="false">Đã xóa mềm</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel className="text-xs">Sắp xếp</FieldLabel>
-              <Select
-                value={sort}
-                onValueChange={(v) => {
-                  if (v) {
-                    setSort(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
-                    <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-          </FilterPopover>
+            <SelectTrigger className="w-40">
+              <SelectValue>{ACTIVE_FILTER_LABELS[isActive] ?? isActive}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="true">Đang hiệu lực</SelectItem>
+                <SelectItem value="false">Đã xóa mềm</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={sort}
+            onValueChange={(v) => {
+              if (v) {
+                setSort(v)
+                setPage(0)
+              }
+            }}
+          >
+            <SelectTrigger className="w-40">
+              <SelectValue>{SORT_FILTER_LABELS[sort] ?? sort}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
+                <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
 
           <IconAction
             label="Tìm kiếm"
@@ -313,15 +304,9 @@ export function SafetyPage({ me, onDataChanged }: SafetyPageProps) {
                 rows.map((row) => {
                   const active = row.isActive && !row.deletedAt
                   return (
-                    <TableRow key={row.id}>
+                    <TableRow key={row.id} tabIndex={0} aria-selected={selectedRule?.id === row.id} onClick={() => setSelectedRuleId(row.id)} onKeyDown={(event) => event.key === 'Enter' && setSelectedRuleId(row.id)} className="cursor-pointer">
                       <TableCell>
-                        <div className="flex flex-col gap-0.5">
-                          <span className="font-mono text-xs text-muted-foreground">{row.code}</span>
-                          <span className="font-medium">{row.name}</span>
-                          {row.description && (
-                            <span className="text-xs text-muted-foreground">{row.description}</span>
-                          )}
-                        </div>
+                        <span className="font-medium">{row.name}</span>
                       </TableCell>
                       <TableCell className="tabular-nums text-sm">
                         <div className="flex flex-col gap-0.5">
@@ -345,11 +330,6 @@ export function SafetyPage({ me, onDataChanged }: SafetyPageProps) {
                             }
                             className="w-fit"
                           />
-                          <span className="text-xs text-muted-foreground">
-                            {row.requireCertForRestricted
-                              ? 'Bắt buộc chứng chỉ vùng hạn chế'
-                              : 'Không ép chứng chỉ'}
-                          </span>
                         </div>
                       </TableCell>
                       <TableCell>
@@ -604,5 +584,25 @@ export function SafetyPage({ me, onDataChanged }: SafetyPageProps) {
         onConfirm={confirmState.action}
       />
     </Card>
+    {selectedRule && <PageInspector
+      title={selectedRule.name}
+      identity={selectedRule.code}
+      status={selectedRule.isActive ? 'Đang bật' : 'Đang tắt'}
+      stats={[
+        { label: 'Khoảng cách ngang', value: `${selectedRule.horizontalSeparationM} m` },
+        { label: 'Khoảng cách dọc', value: `${selectedRule.verticalSeparationM} m` },
+        { label: 'Đệm thời gian', value: `${selectedRule.timeBufferSec} s` },
+        { label: 'Trần bay', value: `${selectedRule.maxAllowedAltitudeM} m` },
+      ]}
+      fields={[
+        { label: 'Tự động duyệt vùng xanh', value: selectedRule.allowAutoApproveGreenZone ? `Có · ≤ ${selectedRule.autoApproveMaxAltitudeM} m` : 'Không' },
+        { label: 'Chứng chỉ vùng hạn chế', value: selectedRule.requireCertForRestricted ? 'Bắt buộc' : 'Không bắt buộc' },
+        { label: 'Phạm vi áp dụng', value: 'Theo cấu hình hệ thống' },
+        { label: 'Số lần kích hoạt tuần này', value: 'Chưa có dữ liệu' },
+        { label: 'Mô tả', value: selectedRule.description || '' },
+      ]}
+    />}
+    </div>
+    </div>
   )
 }

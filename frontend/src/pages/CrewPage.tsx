@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { api, CREW_VERIFY_LABELS } from '@/lib/api'
+import { ACTIVE_FILTER_LABELS, api, CREW_VERIFY_LABELS, SORT_FILTER_LABELS } from '@/lib/api'
 import type { CrewMember, PageResponse, UserAccount } from '@/types/utm'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -46,8 +46,8 @@ import { toast } from '@/components/ui/toast'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { DataPagination } from '@/components/common/DataPagination'
 import { EmptyState } from '@/components/common/EmptyState'
-import { FilterPopover } from '@/components/common/FilterPopover'
 import { IconAction } from '@/components/common/IconAction'
+import { PageInspector } from '@/components/common/PageInspector'
 import { PromptDialog } from '@/components/common/PromptDialog'
 import { StatusBadge } from '@/components/common/StatusBadge'
 
@@ -83,6 +83,7 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
   const [totalPages, setTotalPages] = React.useState(0)
   const [totalElements, setTotalElements] = React.useState(0)
   const [loading, setLoading] = React.useState(true)
+  const [selectedCrewId, setSelectedCrewId] = React.useState<string>('')
 
   const [formOpen, setFormOpen] = React.useState(false)
   const [form, setForm] = React.useState(EMPTY_FORM)
@@ -214,7 +215,10 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
     })
   }
 
+  const selectedCrew = rows.find((row) => row.id === selectedCrewId) ?? rows[0]
+
   return (
+    <div className={isBusinessOperator ? 'grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]' : ''}>
     <Card>
       <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle className="text-base">Danh sách nhân sự điều khiển (Crew)</CardTitle>
@@ -257,7 +261,7 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
             }}
           >
             <SelectTrigger className="w-40">
-              <SelectValue />
+              <SelectValue>{ACTIVE_FILTER_LABELS[isActive] ?? isActive}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -267,60 +271,46 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
             </SelectContent>
           </Select>
 
-          <FilterPopover
-            activeCount={(sort !== 'created_at,desc' ? 1 : 0) + (size !== '10' ? 1 : 0)}
-            onReset={() => {
-              setSort('created_at,desc')
-              setSize('10')
-              setPage(0)
+          <Select
+            value={sort}
+            onValueChange={(v) => {
+              if (v) {
+                setSort(v)
+                setPage(0)
+              }
             }}
           >
-            <Field>
-              <FieldLabel className="text-xs">Sắp xếp</FieldLabel>
-              <Select
-                value={sort}
-                onValueChange={(v) => {
-                  if (v) {
-                    setSort(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
-                    <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel className="text-xs">Số dòng mỗi trang</FieldLabel>
-              <Select
-                value={size}
-                onValueChange={(v) => {
-                  if (v) {
-                    setSize(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="10">10 dòng</SelectItem>
-                    <SelectItem value="25">25 dòng</SelectItem>
-                    <SelectItem value="50">50 dòng</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-          </FilterPopover>
+            <SelectTrigger className="w-40">
+              <SelectValue>{SORT_FILTER_LABELS[sort] ?? sort}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
+                <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={size}
+            onValueChange={(v) => {
+              if (v) {
+                setSize(v)
+                setPage(0)
+              }
+            }}
+          >
+            <SelectTrigger className="w-32">
+              <SelectValue>{size} dòng</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="10">10 dòng</SelectItem>
+                <SelectItem value="25">25 dòng</SelectItem>
+                <SelectItem value="50">50 dòng</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
 
           <IconAction
             label="Tìm kiếm"
@@ -371,15 +361,17 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
                   const isOwner = isBusinessOperator && row.operatorId === me.id
 
                   return (
-                    <TableRow key={row.id}>
+                    <TableRow
+                      key={row.id}
+                      tabIndex={0}
+                      aria-selected={selectedCrew?.id === row.id}
+                      onClick={() => setSelectedCrewId(row.id)}
+                      onKeyDown={(event) => event.key === 'Enter' && setSelectedCrewId(row.id)}
+                      className="cursor-pointer"
+                    >
                       <TableCell>
                         <div className="flex flex-col gap-0.5">
                           <span className="font-medium">{row.fullName}</span>
-                          {row.identityNumber && (
-                            <span className="text-xs text-muted-foreground">
-                              CCCD: {row.identityNumber}
-                            </span>
-                          )}
                           {isStaff && row.operatorName && (
                             <span className="text-xs text-muted-foreground">
                               Doanh nghiệp: {row.operatorName}
@@ -388,44 +380,17 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <div className="flex flex-col gap-0.5 text-sm">
-                          <span>{row.phone || '—'}</span>
-                          {row.email && (
-                            <span className="text-xs text-muted-foreground">{row.email}</span>
-                          )}
-                        </div>
+                        <span className="text-sm">{row.phone || '—'}</span>
                       </TableCell>
                       <TableCell>
-                        <div className="flex flex-col gap-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {row.certificateType && (
-                              <Badge variant="secondary">{row.certificateType}</Badge>
-                            )}
-                            <span className="text-sm font-medium">
-                              {row.certificateCode || 'Chưa khai báo mã'}
-                            </span>
-                            <StatusBadge status={vs} label={CREW_VERIFY_LABELS[vs] || vs} />
-                          </div>
-                          {row.certificateExpiry && (
-                            <span className="text-xs text-muted-foreground">
-                              Hết hạn: {row.certificateExpiry}
-                            </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {row.certificateType && (
+                            <Badge variant="secondary">{row.certificateType}</Badge>
                           )}
-                          {row.verificationNote && (
-                            <span className="text-xs text-muted-foreground">
-                              Ghi chú: {row.verificationNote}
-                            </span>
-                          )}
-                          {row.deleteRequested && (
-                            <span className="text-xs text-amber-600 dark:text-amber-400">
-                              Yêu cầu xóa{row.deleteRequestReason ? `: ${row.deleteRequestReason}` : ''}
-                            </span>
-                          )}
-                          {row.restoreRequested && (
-                            <span className="text-xs text-amber-600 dark:text-amber-400">
-                              Yêu cầu khôi phục{row.restoreRequestReason ? `: ${row.restoreRequestReason}` : ''}
-                            </span>
-                          )}
+                          <span className="text-sm font-medium">
+                            {row.certificateCode || 'Chưa khai báo mã'}
+                          </span>
+                          <StatusBadge status={vs} label={CREW_VERIFY_LABELS[vs] || vs} />
                         </div>
                       </TableCell>
                       <TableCell>
@@ -782,5 +747,38 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
         onSubmit={promptState.onSubmit}
       />
     </Card>
+    {isBusinessOperator && selectedCrew && (
+      <PageInspector
+        title={selectedCrew.fullName}
+        identity={selectedCrew.identityNumber || selectedCrew.email || 'Nhân sự Crew'}
+        status={
+          CREW_VERIFY_LABELS[selectedCrew.verificationStatus || 'PENDING'] ||
+          selectedCrew.verificationStatus ||
+          'Chờ xác thực'
+        }
+        stats={[
+          { label: 'Loại chứng chỉ', value: selectedCrew.certificateType || 'Chưa có' },
+          { label: 'Mã chứng chỉ', value: selectedCrew.certificateCode || 'Chưa có' },
+          { label: 'Hết hạn', value: selectedCrew.certificateExpiry || '—' },
+          {
+            label: 'Hiệu lực',
+            value: selectedCrew.isActive && !selectedCrew.deletedAt ? 'Đang hiệu lực' : 'Đã xóa mềm',
+          },
+        ]}
+        fields={[
+          { label: 'Số CCCD', value: selectedCrew.identityNumber || '' },
+          { label: 'Điện thoại', value: selectedCrew.phone || '' },
+          { label: 'Email', value: selectedCrew.email || '' },
+          { label: 'Ghi chú xác thực', value: selectedCrew.verificationNote || '' },
+          {
+            label: 'Yêu cầu xóa',
+            value: selectedCrew.deleteRequested
+              ? selectedCrew.deleteRequestReason || 'Đang chờ duyệt xóa'
+              : '',
+          },
+        ]}
+      />
+    )}
+    </div>
   )
 }

@@ -242,7 +242,7 @@ export function RecallPage() {
                     </Badge>
                   </div>
                   <div className="mt-1 text-xs text-muted-foreground">
-                    UAV: {f.drone?.serialNumber || f.drone?.id || '—'}
+                    UAV: {f.drone?.serialNumber || 'Chưa gán UAV'}
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {f.startTime ? new Date(f.startTime).toLocaleString('vi-VN') : '—'}

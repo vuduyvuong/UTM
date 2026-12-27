@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { Pencil, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
-import { api } from '@/lib/api'
+import { ACTIVE_FILTER_LABELS, api, SORT_FILTER_LABELS } from '@/lib/api'
 import type { PageResponse, RoleSummary } from '@/types/utm'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -141,7 +141,7 @@ export function RolesPage() {
             }}
           >
             <SelectTrigger className="w-40">
-              <SelectValue />
+              <SelectValue>{ACTIVE_FILTER_LABELS[isActive] ?? isActive}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -161,7 +161,7 @@ export function RolesPage() {
             }}
           >
             <SelectTrigger className="w-36">
-              <SelectValue />
+              <SelectValue>{SORT_FILTER_LABELS[sort] ?? sort}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -181,7 +181,7 @@ export function RolesPage() {
             }}
           >
             <SelectTrigger className="w-28">
-              <SelectValue />
+              <SelectValue>{size} dòng</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -197,7 +197,8 @@ export function RolesPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>Mã vai trò</TableHead>
-                <TableHead>Thông tin</TableHead>
+                <TableHead>Tên vai trò</TableHead>
+                <TableHead>Mô tả</TableHead>
                 <TableHead>Loại</TableHead>
                 <TableHead className="text-right">Thao tác</TableHead>
               </TableRow>
@@ -206,14 +207,14 @@ export function RolesPage() {
               {loading ? (
                 Array.from({ length: 3 }).map((_, i) => (
                   <TableRow key={i}>
-                    <TableCell colSpan={4}>
+                    <TableCell colSpan={5}>
                       <Skeleton className="h-10 w-full" />
                     </TableCell>
                   </TableRow>
                 ))
               ) : rows.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={4}>
+                  <TableCell colSpan={5}>
                     <EmptyState title="Chưa có vai trò phù hợp" />
                   </TableCell>
                 </TableRow>
@@ -223,13 +224,9 @@ export function RolesPage() {
                   return (
                     <TableRow key={row.id}>
                       <TableCell className="font-mono font-medium">{row.code}</TableCell>
-                      <TableCell>
-                        <div className="flex flex-col gap-0.5">
-                          <span className="font-medium">{row.name}</span>
-                          {row.description && (
-                            <span className="text-xs text-muted-foreground">{row.description}</span>
-                          )}
-                        </div>
+                      <TableCell className="font-medium">{row.name}</TableCell>
+                      <TableCell className="max-w-md text-sm text-muted-foreground">
+                        {row.description || '—'}
                       </TableCell>
                       <TableCell>
                         <Badge variant={row.isSystem ? 'secondary' : 'outline'}>

@@ -86,9 +86,17 @@ public class UtmService {
     }
 
     private void log(UserAccount actor, String action, String details) {
-        SystemLog log = new SystemLog();
-        log.setUser(actor); log.setActionType(action); log.setDetails(details); log.recordActor(actor.getId());
-        logs.save(log);
+        log(actor, action, details, null, null, null);
+    }
+
+    private void log(
+            UserAccount actor,
+            String action,
+            String details,
+            String targetLabel,
+            String beforePayload,
+            String afterPayload) {
+        logs.save(vn.utm.common.AuditLogHelper.build(actor, action, details, targetLabel, beforePayload, afterPayload));
     }
 
     public UserAccount saveUser(UUID id, UserRequest request, UserAccount actor) {
@@ -600,11 +608,19 @@ public class UtmService {
             if (!flight.getEndTime().isAfter(Instant.now()) || (next == FlightStatus.APPROVED && !flight.getStartTime().isAfter(Instant.now())))
                 throw new IllegalArgumentException("Kế hoạch đã quá thời gian phê duyệt/kích hoạt");
         }
+        FlightStatus prevStatus = flight.getStatus();
         if (next == FlightStatus.APPROVED || next == FlightStatus.REJECTED) {
             flight.setReviewedAt(Instant.now()); flight.setReviewedBy(actor.getId());
             flight.setReviewNote(note);
         }
-        flight.setStatus(next); flight.recordActor(actor.getId()); log(actor, "FLIGHT_STATUS", id + ":" + next);
+        String routeLabel = (flight.getDrone() != null ? flight.getDrone().getSerialNumber() + " · " : "")
+                + (flight.getDepartureName() != null ? flight.getDepartureName() : "Điểm đi")
+                + " → "
+                + (flight.getDestinationName() != null ? flight.getDestinationName() : "Điểm đến");
+        flight.setStatus(next); flight.recordActor(actor.getId());
+        log(actor, "FLIGHT_STATUS", id + ":" + next, routeLabel,
+                "{\"status\":\"" + prevStatus + "\"}",
+                "{\"status\":\"" + next + "\"" + (note != null ? ",\"reviewNote\":\"" + note.replace("\"", "'") + "\"" : "") + "}");
         if (next == FlightStatus.APPROVED) integration.publish(flight, "flightplan.accepted");
         else if (next == FlightStatus.ACTIVE || next == FlightStatus.COMPLETED) integration.publish(flight, "flightplan.status.changed");
         if (recall != null && (next == FlightStatus.COMPLETED || next == FlightStatus.CANCELLED)) {
@@ -622,12 +638,19 @@ public class UtmService {
         FlightPlan flight = editableFlight(id, actor);
         if (!Set.of(FlightStatus.APPROVED, FlightStatus.ACTIVE).contains(flight.getStatus()))
             throw new IllegalArgumentException("Chỉ thu hồi phép bay đang ở trạng thái Đã duyệt hoặc Đang bay");
+        FlightStatus prevStatus = flight.getStatus();
         flight.setStatus(FlightStatus.CANCELLED);
         flight.setReviewedAt(Instant.now());
         flight.setReviewedBy(actor.getId());
         flight.setReviewNote("[Thu hồi phép bay] " + note);
         flight.recordActor(actor.getId());
-        log(actor, "FLIGHT_REVOKE", id.toString());
+        String routeLabel = (flight.getDrone() != null ? flight.getDrone().getSerialNumber() + " · " : "")
+                + (flight.getDepartureName() != null ? flight.getDepartureName() : "Điểm đi")
+                + " → "
+                + (flight.getDestinationName() != null ? flight.getDestinationName() : "Điểm đến");
+        log(actor, "FLIGHT_REVOKE", id.toString(), routeLabel,
+                "{\"status\":\"" + prevStatus + "\"}",
+                "{\"status\":\"CANCELLED\",\"reason\":\"" + note.replace("\"", "'") + "\"}");
         integration.publish(flight, "flightplan.cancelled");
         if (recall != null) recall.flushOnLifecycleTransition(flight.getId(), FlightStatus.CANCELLED);
         return flight;
@@ -669,6 +692,7 @@ public class UtmService {
             throw new IllegalArgumentException("Vui lòng nhập lý do khi từ chối hoặc thu hồi định danh UAV");
         }
         Drone drone = live(drone(id, actor));
+        RegistrationStatus prevStatus = drone.getRegistrationStatus();
         drone.setRegistrationStatus(status);
         if (status == RegistrationStatus.APPROVED && (drone.getUvin() == null || drone.getUvin().isBlank())) {
             drone.setUvin("VN-UAV-" + drone.getId().toString().substring(0, 8).toUpperCase(Locale.ROOT));
@@ -677,7 +701,11 @@ public class UtmService {
         drone.setReviewedBy(actor.getId());
         drone.setReviewNote(trimmedNote);
         drone.recordActor(actor.getId());
-        log(actor, "DRONE_REVIEW", drone.getSerialNumber() + ":" + status + (drone.getUvin() != null ? ":" + drone.getUvin() : ""));
+        log(actor, "DRONE_REVIEW",
+                drone.getSerialNumber() + ":" + status + (drone.getUvin() != null ? ":" + drone.getUvin() : ""),
+                drone.getSerialNumber(),
+                "{\"registrationStatus\":\"" + prevStatus + "\"}",
+                "{\"registrationStatus\":\"" + status + "\"" + (drone.getUvin() != null ? ",\"uvin\":\"" + drone.getUvin() + "\"" : "") + "}");
         if (sync != null) sync.pushDrone("drone.uvin.updated", drone);
         return drone;
     }

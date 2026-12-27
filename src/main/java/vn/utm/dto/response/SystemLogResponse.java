@@ -14,7 +14,12 @@ public record SystemLogResponse(
         boolean isActive,
         UserAccountResponse user,
         String actionType,
-        String details) {
+        String details,
+        String ipAddress,
+        String targetType,
+        String targetLabel,
+        String beforePayload,
+        String afterPayload) {
     public static SystemLogResponse from(SystemLog entity) {
         if (entity == null) return null;
         return new SystemLogResponse(
@@ -28,6 +33,11 @@ public record SystemLogResponse(
                 entity.isActive(),
                 UserAccountResponse.from(entity.getUser()),
                 entity.getActionType(),
-                entity.getDetails());
+                entity.getDetails(),
+                entity.getIpAddress(),
+                entity.getTargetType(),
+                entity.getTargetLabel(),
+                entity.getBeforePayload(),
+                entity.getAfterPayload());
     }
 }

@@ -22,6 +22,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import {
+  ACTIVE_FILTER_LABELS,
   allPages,
   api,
   DELIVERY_STATUS_LABELS,
@@ -32,6 +33,7 @@ import {
   formatTime,
   parseLocalUtcIso,
   prettyJson,
+  SORT_FILTER_LABELS,
   TARGET_LABELS,
   triggerBlobDownload,
 } from '@/lib/api'
@@ -89,9 +91,9 @@ import { toast } from '@/components/ui/toast'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { DataPagination } from '@/components/common/DataPagination'
 import { EmptyState } from '@/components/common/EmptyState'
-import { FilterPopover } from '@/components/common/FilterPopover'
 import { IconAction } from '@/components/common/IconAction'
 import { StatusBadge } from '@/components/common/StatusBadge'
+import { PageInspector } from '@/components/common/PageInspector'
 import {
   detectGeozoneConflicts,
   EndpointPlaceField,
@@ -126,11 +128,13 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
   const isBusinessOperator = isOperator && me.accountType === 'BUSINESS'
 
   const [rows, setRows] = React.useState<FlightPlan[]>([])
+  const [selectedFlightId, setSelectedFlightId] = React.useState<string | null>(null)
   const [page, setPage] = React.useState(0)
   const [size, setSize] = React.useState('10')
   const [sort, setSort] = React.useState('created_at,desc')
   const [isActive, setIsActive] = React.useState('true')
-  const [statusFilter, setStatusFilter] = React.useState(isAdmin ? 'PENDING,APPROVED' : 'ALL')
+  const [statusFilter, setStatusFilter] = React.useState('PENDING,APPROVED')
+  const [flightTab, setFlightTab] = React.useState<'live' | 'pending' | 'history'>('pending')
   const [keyword, setKeyword] = React.useState('')
   const [searchTerm, setSearchTerm] = React.useState('')
   const [totalPages, setTotalPages] = React.useState(0)
@@ -140,6 +144,10 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
   // Live Khối 2 status for ACTIVE flights
   const [pausedFlights, setPausedFlights] = React.useState<Set<string>>(() => new Set())
   const [completedFlights, setCompletedFlights] = React.useState<Set<string>>(() => new Set())
+  const [simControlError, setSimControlError] = React.useState<{
+    title: string
+    description: string
+  } | null>(null)
 
   // Choices for Operator submission
   const [myDrones, setMyDrones] = React.useState<Drone[]>([])
@@ -565,9 +573,44 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     }
   }
 
+  function formatKhoi2CommandError(
+    commandType: string,
+    statusCode: string | undefined,
+    feedbackMsg: string | undefined,
+    httpStatus?: number,
+  ): { title: string; description: string } {
+    const detail = feedbackMsg?.trim()
+    switch (statusCode) {
+      case 'REJECTED_PLAN_MISMATCH':
+        return {
+          title: 'Lệch kế hoạch bay trên mô phỏng Khối 2',
+          description: `${detail ? `${detail}. ` : ''}Hãy kiểm tra lại chuyến đang ACTIVE hoặc đồng bộ lại dữ liệu Khối 2 rồi thử lại.`,
+        }
+      case 'REJECTED_UNKNOWN_UAV':
+        return {
+          title: 'Không tìm thấy UAV trên mô phỏng Khối 2',
+          description: `${detail ? `${detail}. ` : ''}Hãy đảm bảo UAV đã được nạp vào phiên mô phỏng (:8001) rồi thử lại.`,
+        }
+      case 'REJECTED_OUT_OF_ENVELOPE':
+      case 'REJECTED_INVALID_PARAMS':
+        return {
+          title: 'Lệnh điều khiển không hợp lệ',
+          description: detail || `Khối 2 từ chối lệnh ${commandType}. Vui lòng kiểm tra lại trạng thái chuyến bay.`,
+        }
+      default:
+        return {
+          title: 'Lỗi điều khiển mô phỏng Khối 2',
+          description:
+            detail ||
+            `Không gửi được lệnh ${commandType} tới mô phỏng Khối 2 (:8001)${httpStatus ? ` (HTTP ${httpStatus})` : ''}.`,
+        }
+    }
+  }
+
   async function handleTogglePause(row: FlightPlan) {
     const wasPaused = pausedFlights.has(row.id)
     const commandType = wasPaused ? 'RESUME_MISSION' : 'HOLD_POSITION'
+    setSimControlError(null)
     try {
       const resp = await fetch('http://127.0.0.1:8001/api/commands', {
         method: 'POST',
@@ -578,7 +621,36 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
           parameters: { flight_plan_id: row.id },
         }),
       })
-      if (!resp.ok) throw new Error(`Không gửi được lệnh ${commandType} tới mô phỏng Khối 2 (:8001).`)
+      if (!resp.ok) {
+        let statusCode: string | undefined
+        let feedbackMsg: string | undefined
+        try {
+          const payload = (await resp.json()) as {
+            detail?:
+              | string
+              | {
+                  command?: { status?: string }
+                  feedback?: { message?: string }
+                }
+          }
+          if (typeof payload.detail === 'string') {
+            feedbackMsg = payload.detail
+          } else if (payload.detail && typeof payload.detail === 'object') {
+            statusCode = payload.detail.command?.status
+            feedbackMsg = payload.detail.feedback?.message
+          }
+        } catch {
+          // ignore non-JSON error body
+        }
+        const formatted = formatKhoi2CommandError(commandType, statusCode, feedbackMsg, resp.status)
+        setSimControlError(formatted)
+        toast.add({
+          title: formatted.title,
+          description: formatted.description,
+          type: 'error',
+        })
+        return
+      }
       setPausedFlights((prev) => {
         const next = new Set(prev)
         if (wasPaused) next.delete(row.id)
@@ -589,10 +661,16 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
         title: wasPaused ? 'Đã tiếp tục bay (Resume).' : 'Đã tạm dừng UAV tại chỗ (Pause).',
         type: 'success',
       })
-    } catch (err) {
+    } catch {
+      const formatted = {
+        title: 'Không kết nối được mô phỏng Khối 2 (:8001)',
+        description:
+          'Dịch vụ mô phỏng Khối 2 chưa chạy hoặc không phản hồi tại http://127.0.0.1:8001. Hãy kiểm tra và thử lại.',
+      }
+      setSimControlError(formatted)
       toast.add({
-        title: 'Lỗi điều khiển mô phỏng',
-        description: err instanceof Error ? err.message : undefined,
+        title: formatted.title,
+        description: formatted.description,
         type: 'error',
       })
     }
@@ -731,7 +809,11 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     }
   }
 
+  const selectedFlight = rows.find((row) => row.id === selectedFlightId) ?? rows[0]
+
   return (
+    <div className="flex flex-col gap-4">
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
     <Card>
       <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle className="text-base">Danh sách kế hoạch bay 4D</CardTitle>
@@ -766,7 +848,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
           </IconAction>
           {isOperator && (
             <IconAction
-              label="Nộp kế hoạch bay mới"
+              label="Tạo kế hoạch bay"
               variant="default"
               onClick={() => {
                 setFormError('')
@@ -780,6 +862,28 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
       </CardHeader>
 
       <CardContent className="flex flex-col gap-4">
+        <div role="tablist" aria-label="Nhóm chuyến bay" className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-lg bg-muted p-1">
+          {([
+            ['live', 'Đang bay (Live)', 'ACTIVE'],
+            ['pending', 'Chờ phê duyệt', 'PENDING,APPROVED'],
+            ['history', 'Lịch sử chuyến bay', 'COMPLETED,REJECTED,CANCELLED'],
+          ] as const).map(([tab, label, filter]) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={flightTab === tab}
+              className={`whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors ${flightTab === tab ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+              onClick={() => {
+                setFlightTab(tab)
+                setStatusFilter(filter)
+                setPage(0)
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         {/* Toolbar */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[200px] flex-1">
@@ -808,7 +912,17 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
             }}
           >
             <SelectTrigger className="w-48">
-              <SelectValue />
+              <SelectValue>
+                {statusFilter === 'ALL'
+                  ? 'Tất cả kế hoạch'
+                  : statusFilter === 'PENDING,APPROVED'
+                    ? 'Chờ / Đã duyệt'
+                    : statusFilter === 'ACTIVE,COMPLETED'
+                      ? 'Đang bay / Hoàn thành'
+                      : statusFilter === 'REJECTED,CANCELLED'
+                        ? 'Từ chối / Đã hủy'
+                        : statusFilter}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -820,83 +934,66 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
             </SelectContent>
           </Select>
 
-          <FilterPopover
-            activeCount={(isActive !== 'true' ? 1 : 0) + (sort !== 'created_at,desc' ? 1 : 0) + (size !== '10' ? 1 : 0)}
-            onReset={() => {
-              setIsActive('true')
-              setSort('created_at,desc')
-              setSize('10')
-              setPage(0)
+          <Select
+            value={isActive}
+            onValueChange={(v) => {
+              if (v) {
+                setIsActive(v)
+                setPage(0)
+              }
             }}
           >
-            <Field>
-              <FieldLabel className="text-xs">Hiệu lực bản ghi</FieldLabel>
-              <Select
-                value={isActive}
-                onValueChange={(v) => {
-                  if (v) {
-                    setIsActive(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="true">Đang hiệu lực</SelectItem>
-                    <SelectItem value="false">Đã xóa mềm</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel className="text-xs">Sắp xếp</FieldLabel>
-              <Select
-                value={sort}
-                onValueChange={(v) => {
-                  if (v) {
-                    setSort(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
-                    <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel className="text-xs">Số dòng mỗi trang</FieldLabel>
-              <Select
-                value={size}
-                onValueChange={(v) => {
-                  if (v) {
-                    setSize(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="10">10 dòng</SelectItem>
-                    <SelectItem value="25">25 dòng</SelectItem>
-                    <SelectItem value="50">50 dòng</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-          </FilterPopover>
+            <SelectTrigger className="w-40">
+              <SelectValue>{ACTIVE_FILTER_LABELS[isActive] ?? isActive}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="true">Đang hiệu lực</SelectItem>
+                <SelectItem value="false">Đã xóa mềm</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={sort}
+            onValueChange={(v) => {
+              if (v) {
+                setSort(v)
+                setPage(0)
+              }
+            }}
+          >
+            <SelectTrigger className="w-40">
+              <SelectValue>{SORT_FILTER_LABELS[sort] ?? sort}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
+                <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={size}
+            onValueChange={(v) => {
+              if (v) {
+                setSize(v)
+                setPage(0)
+              }
+            }}
+          >
+            <SelectTrigger className="w-32">
+              <SelectValue>{size} dòng</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="10">10 dòng</SelectItem>
+                <SelectItem value="25">25 dòng</SelectItem>
+                <SelectItem value="50">50 dòng</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
 
           <IconAction
             label="Tìm kiếm"
@@ -910,14 +1007,33 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
           </IconAction>
         </div>
 
+        {simControlError && (
+          <Alert variant="destructive" role="alert" className="mb-3 flex items-start justify-between gap-3">
+            <AlertDescription className="text-sm">
+              <span className="font-semibold">{simControlError.title}: </span>
+              <span>{simControlError.description}</span>
+            </AlertDescription>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-6 w-6 shrink-0 text-destructive hover:bg-destructive/10"
+              aria-label="Đóng thông báo lỗi"
+              onClick={() => setSimControlError(null)}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </Alert>
+        )}
+
         {/* Table */}
         <div className="overflow-x-auto rounded-lg border">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Phương tiện / Người vận hành</TableHead>
-                <TableHead>Lộ trình / Thời gian</TableHead>
-                <TableHead>Trạng thái / Kết quả duyệt</TableHead>
+                <TableHead>Phương tiện</TableHead>
+                <TableHead>Lộ trình</TableHead>
+                <TableHead>Trạng thái</TableHead>
                 <TableHead className="text-right">Thao tác</TableHead>
               </TableRow>
             </TableHeader>
@@ -957,60 +1073,25 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                   const canCancel = new Date(row.startTime) > new Date()
 
                   return (
-                    <TableRow key={row.id}>
+                    <TableRow key={row.id} tabIndex={0} aria-selected={selectedFlight?.id === row.id} onClick={() => setSelectedFlightId(row.id)} onKeyDown={(event) => event.key === 'Enter' && setSelectedFlightId(row.id)} className="cursor-pointer">
                       <TableCell>
-                        <div className="flex flex-col gap-0.5">
-                          <span className="font-medium">{row.drone?.serialNumber}</span>
-                          <span className="text-xs text-muted-foreground">
-                            {row.operator?.companyName || row.operator?.fullName}
-                          </span>
-                          {(row.crewMemberName || row.assignedCertificateCode) && (
-                            <span className="text-xs text-muted-foreground">
-                              Phi công: {row.crewMemberName || '—'}
-                              {row.assignedCertificateCode ? ` · ${row.assignedCertificateCode}` : ''}
-                            </span>
-                          )}
-                          {row.submissionId && (
-                            <span className="text-xs text-muted-foreground">
-                              Đợt {row.submissionId} · {row.uavCount} UAV
-                            </span>
-                          )}
-                        </div>
+                        <span className="font-medium">{row.drone?.serialNumber || 'Chưa gán UAV'}</span>
                       </TableCell>
                       <TableCell>
-                        <div className="flex flex-col gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => setRouteDetailRow(row)}
-                            className="cursor-pointer text-left font-medium hover:text-primary hover:underline"
-                          >
-                            {row.departureName || 'Điểm đi'} → {row.destinationName || 'Điểm đến'}
-                          </button>
-                          <span className="text-xs text-muted-foreground tabular-nums">
-                            Cất cánh: {formatTime(row.startTime)}
-                          </span>
-                          <span className="text-xs text-muted-foreground tabular-nums">
-                            Hạ cánh: {formatTime(row.endTime)}
-                          </span>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setRouteDetailRow(row)}
+                          className="cursor-pointer text-left font-medium hover:text-primary hover:underline"
+                        >
+                          {row.departureName || 'Điểm đi'} → {row.destinationName || 'Điểm đến'}
+                        </button>
                       </TableCell>
                       <TableCell>
-                        <div className="flex flex-col gap-1">
-                          <StatusBadge
-                            status={row.status}
-                            label={FLIGHT_STATUS_LABELS[row.status] || row.status}
-                            className="w-fit"
-                          />
-                          {row.reviewedAt && (
-                            <span className="text-xs text-muted-foreground">
-                              Duyệt: {formatTime(row.reviewedAt)}
-                              {row.reviewedBy ? ` · ${row.reviewedBy}` : ''}
-                            </span>
-                          )}
-                          {row.reviewNote && (
-                            <span className="text-xs text-muted-foreground">{row.reviewNote}</span>
-                          )}
-                        </div>
+                        <StatusBadge
+                          status={row.status}
+                          label={FLIGHT_STATUS_LABELS[row.status] || row.status}
+                          className="w-fit"
+                        />
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center justify-end gap-1">
@@ -1755,5 +1836,42 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
         onConfirm={confirmState.action}
       />
     </Card>
+    {selectedFlight && (() => {
+      const flight = selectedFlight
+      const points = parsePoints(flight)
+      const ceiling = points.length ? `${Math.max(...points.map((point) => point.altitude))} m` : '—'
+      const durationMinutes = Math.max(
+        0,
+        Math.round((new Date(flight.endTime).getTime() - new Date(flight.startTime).getTime()) / 60000),
+      )
+      const durationLabel =
+        durationMinutes >= 60
+          ? `${Math.floor(durationMinutes / 60)}g ${durationMinutes % 60}p`
+          : `${durationMinutes} phút`
+      return <PageInspector
+        title={`${flight.departureName || 'Điểm đi'} → ${flight.destinationName || 'Điểm đến'}`}
+        identity={flight.drone?.serialNumber || 'Chưa gán UAV'}
+        status={FLIGHT_STATUS_LABELS[flight.status] || flight.status}
+        stats={[
+          { label: 'Số UAV', value: flight.uavCount ?? 1 },
+          { label: 'Điểm 4D', value: `${points.length} điểm` },
+          { label: 'Trần bay max', value: ceiling },
+          { label: 'Thời lượng', value: durationLabel },
+        ]}
+        fields={[
+          { label: 'Cất cánh', value: flight.departureName || '' },
+          { label: 'Điểm đến', value: flight.destinationName || '' },
+          { label: 'Đơn vị', value: flight.operator?.companyName || flight.operator?.fullName || '' },
+          { label: 'Phi công', value: flight.crewMemberName || flight.operator?.fullName || '' },
+          { label: 'Chứng chỉ', value: flight.assignedCertificateCode || '' },
+          { label: 'Thời gian bay', value: `${formatTime(flight.startTime)} – ${formatTime(flight.endTime)}` },
+          { label: 'Người duyệt', value: flight.reviewedBy || flight.reviewedAt ? 'Quản trị viên' : '' },
+          { label: 'Thời gian duyệt', value: flight.reviewedAt ? formatTime(flight.reviewedAt) : '' },
+          { label: 'Ghi chú duyệt', value: flight.reviewNote || '' },
+        ]}
+      />
+    })()}
+    </div>
+    </div>
   )
 }

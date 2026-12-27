@@ -133,11 +133,6 @@ public class SafetyConfigService {
     }
 
     private void log(UserAccount actor, String action, String details) {
-        SystemLog entry = new SystemLog();
-        entry.setUser(actor);
-        entry.setActionType(action);
-        entry.setDetails(details);
-        entry.recordActor(actor.getId());
-        logs.save(entry);
+        logs.save(vn.utm.common.AuditLogHelper.build(actor, action, details, details, null, null));
     }
 }

@@ -13,7 +13,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react'
-import { allPages, api, avatarInitials, CREW_VERIFY_LABELS, safeAvatarUrl } from '@/lib/api'
+import { ACTIVE_FILTER_LABELS, allPages, api, avatarInitials, CREW_VERIFY_LABELS, safeAvatarUrl, SORT_FILTER_LABELS } from '@/lib/api'
 import type { CrewMember, PageResponse, RoleSummary, UserAccount, UserRow } from '@/types/utm'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -50,10 +50,10 @@ import { toast } from '@/components/ui/toast'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog'
 import { DataPagination } from '@/components/common/DataPagination'
 import { EmptyState } from '@/components/common/EmptyState'
-import { FilterPopover } from '@/components/common/FilterPopover'
 import { IconAction } from '@/components/common/IconAction'
 import { PromptDialog } from '@/components/common/PromptDialog'
 import { StatusBadge } from '@/components/common/StatusBadge'
+import { PageInspector } from '@/components/common/PageInspector'
 
 interface UsersPageProps {
   me: UserAccount
@@ -73,6 +73,7 @@ export function UsersPage({ me }: UsersPageProps) {
   const isManager = me.role === 'MANAGER'
 
   const [rows, setRows] = React.useState<UserRow[]>([])
+  const [selectedUserId, setSelectedUserId] = React.useState<string | null>(null)
   const [roles, setRoles] = React.useState<RoleSummary[]>([])
   const [page, setPage] = React.useState(0)
   const size = '10'
@@ -215,7 +216,11 @@ export function UsersPage({ me }: UsersPageProps) {
     return { label: 'Còn hiệu lực', tone: 'success' as const }
   }
 
+  const selectedUser = rows.find((row) => row.id === selectedUserId) ?? rows[0]
+
   return (
+    <div className="flex flex-col gap-4">
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
     <Card>
       <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle className="text-base">Danh sách người dùng</CardTitle>
@@ -224,11 +229,7 @@ export function UsersPage({ me }: UsersPageProps) {
             <RefreshCw />
           </IconAction>
           {isAdmin && (
-            <IconAction
-              label="Tạo người dùng mới"
-              variant="default"
-              onClick={() => setFormOpen(true)}
-            >
+            <IconAction label="Thêm người dùng / Cấp phép" variant="default" onClick={() => setFormOpen(true)}>
               <Plus />
             </IconAction>
           )}
@@ -262,7 +263,13 @@ export function UsersPage({ me }: UsersPageProps) {
             }}
           >
             <SelectTrigger className="w-36">
-              <SelectValue />
+              <SelectValue>
+                {lockedFilter === 'ALL'
+                  ? 'Tất cả khóa'
+                  : lockedFilter === 'true'
+                    ? 'Đang khóa'
+                    : 'Không khóa'}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -273,59 +280,45 @@ export function UsersPage({ me }: UsersPageProps) {
             </SelectContent>
           </Select>
 
-          <FilterPopover
-            activeCount={(isActive !== 'true' ? 1 : 0) + (sort !== 'created_at,desc' ? 1 : 0)}
-            onReset={() => {
-              setIsActive('true')
-              setSort('created_at,desc')
-              setPage(0)
+          <Select
+            value={isActive}
+            onValueChange={(v) => {
+              if (v) {
+                setIsActive(v)
+                setPage(0)
+              }
             }}
           >
-            <Field>
-              <FieldLabel className="text-xs">Hiệu lực bản ghi</FieldLabel>
-              <Select
-                value={isActive}
-                onValueChange={(v) => {
-                  if (v) {
-                    setIsActive(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="true">Đang hiệu lực</SelectItem>
-                    <SelectItem value="false">Đã xóa mềm</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-            <Field>
-              <FieldLabel className="text-xs">Sắp xếp</FieldLabel>
-              <Select
-                value={sort}
-                onValueChange={(v) => {
-                  if (v) {
-                    setSort(v)
-                    setPage(0)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
-                    <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
-          </FilterPopover>
+            <SelectTrigger className="w-40">
+              <SelectValue>{ACTIVE_FILTER_LABELS[isActive] ?? isActive}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="true">Đang hiệu lực</SelectItem>
+                <SelectItem value="false">Đã xóa mềm</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={sort}
+            onValueChange={(v) => {
+              if (v) {
+                setSort(v)
+                setPage(0)
+              }
+            }}
+          >
+            <SelectTrigger className="w-40">
+              <SelectValue>{SORT_FILTER_LABELS[sort] ?? sort}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="created_at,desc">Mới tạo trước</SelectItem>
+                <SelectItem value="created_at,asc">Cũ tạo trước</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
 
           <IconAction
             label="Tìm kiếm"
@@ -343,9 +336,9 @@ export function UsersPage({ me }: UsersPageProps) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Tài khoản</TableHead>
-                <TableHead>Người dùng / Đơn vị</TableHead>
-                <TableHead>Vai trò / Trạng thái</TableHead>
+                <TableHead>Họ tên / Tổ chức</TableHead>
+                <TableHead>Email</TableHead>
+                <TableHead>Vai trò</TableHead>
                 <TableHead className="text-right">Thao tác</TableHead>
               </TableRow>
             </TableHeader>
@@ -375,41 +368,23 @@ export function UsersPage({ me }: UsersPageProps) {
                   const name = row.companyName || row.fullName
 
                   return (
-                    <TableRow key={row.id}>
+                    <TableRow key={row.id} tabIndex={0} aria-selected={selectedUser?.id === row.id} onClick={() => setSelectedUserId(row.id)} onKeyDown={(event) => event.key === 'Enter' && setSelectedUserId(row.id)} className="cursor-pointer">
                       <TableCell>
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex items-center gap-2">
                           <Avatar className="size-8">
                             {avatarSrc && <AvatarImage src={avatarSrc} alt={name} />}
                             <AvatarFallback className="text-xs">{avatarInitials(name)}</AvatarFallback>
                           </Avatar>
-                          <span className="font-medium">{row.username}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col gap-0.5">
                           <span className="font-medium">{name}</span>
-                          <span className="text-xs text-muted-foreground">
-                            {row.accountType === 'BUSINESS'
-                              ? `Doanh nghiệp · ${row.taxCode || ''}`
-                              : 'Cá nhân'}
-                          </span>
-                          <span className="text-xs text-muted-foreground">{row.email}</span>
-                          {row.deleteRequested && (
-                            <span className="text-xs text-amber-600 dark:text-amber-400">
-                              Yêu cầu xóa{row.deleteRequestReason ? `: ${row.deleteRequestReason}` : ''}
-                            </span>
-                          )}
                         </div>
                       </TableCell>
                       <TableCell>
-                        <div className="flex flex-col gap-1">
-                          <Badge variant="outline" className="w-fit">
-                            {row.role?.code}
-                          </Badge>
-                          <span className="text-xs text-muted-foreground">
-                            {row.isLocked ? 'Đang khóa' : 'Không khóa'}
-                          </span>
-                        </div>
+                        <span className="text-sm text-muted-foreground">{row.email}</span>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="outline" className="w-fit">
+                          {row.role?.code}
+                        </Badge>
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center justify-end gap-1">
@@ -591,7 +566,11 @@ export function UsersPage({ me }: UsersPageProps) {
                     onValueChange={(v) => v && setForm((p) => ({ ...p, roleId: v }))}
                   >
                     <SelectTrigger className="w-full">
-                      <SelectValue />
+                      <SelectValue>
+                        {roles.find((r) => r.id === form.roleId)?.name ||
+                          roles.find((r) => r.id === form.roleId)?.code ||
+                          'Chọn vai trò'}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
@@ -636,8 +615,8 @@ export function UsersPage({ me }: UsersPageProps) {
         <DialogContent
           className={
             crewFullscreen
-              ? 'h-[96vh] max-w-[96vw] overflow-y-auto sm:max-w-[96vw]'
-              : 'max-h-[88vh] max-w-[92vw] overflow-y-auto sm:max-w-4xl'
+              ? 'h-[96vh] max-w-[96vw] content-start overflow-y-auto sm:max-w-[96vw]'
+              : 'max-h-[88vh] max-w-[92vw] content-start overflow-y-auto sm:max-w-4xl'
           }
         >
           <DialogHeader className="flex flex-row items-start justify-between gap-3 pr-8">
@@ -653,8 +632,10 @@ export function UsersPage({ me }: UsersPageProps) {
                 value={crewActiveFilter}
                 onValueChange={(v) => v && setCrewActiveFilter(v)}
               >
-                <SelectTrigger className="w-36">
-                  <SelectValue />
+                <SelectTrigger className="w-40">
+                  <SelectValue>
+                    {crewActiveFilter === 'true' ? 'Đang hoạt động' : 'Đã xóa mềm'}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
@@ -951,5 +932,28 @@ export function UsersPage({ me }: UsersPageProps) {
         onSubmit={promptState.onSubmit}
       />
     </Card>
+    {selectedUser && <PageInspector
+      title={selectedUser.companyName || selectedUser.fullName}
+      identity={selectedUser.username}
+      status={selectedUser.isLocked ? 'Tạm khóa' : selectedUser.isActive ? 'Đang hoạt động' : 'Ngừng hiệu lực'}
+      stats={[
+        { label: 'Loại tài khoản', value: selectedUser.accountType === 'BUSINESS' ? 'Tổ chức' : 'Cá nhân' },
+        { label: 'Vai trò', value: selectedUser.role?.code || '—' },
+        { label: 'Bảo mật', value: selectedUser.isLocked ? 'Đang khóa' : 'Bình thường' },
+        { label: 'Yêu cầu xóa', value: selectedUser.deleteRequested ? 'Đang chờ' : 'Không' },
+      ]}
+      fields={[
+        { label: 'Tên đăng nhập', value: selectedUser.username },
+        { label: 'Loại tài khoản', value: selectedUser.accountType === 'BUSINESS' ? 'Tổ chức' : 'Cá nhân' },
+        { label: 'Vai trò', value: selectedUser.role?.name || selectedUser.role?.code || '' },
+        { label: 'Mã số thuế', value: selectedUser.taxCode || '' },
+        { label: 'Điện thoại', value: selectedUser.phone || '' },
+        { label: 'Email', value: selectedUser.email },
+        { label: 'Địa chỉ', value: selectedUser.address || '' },
+        { label: 'Lý do yêu cầu xóa', value: selectedUser.deleteRequested ? (selectedUser.deleteRequestReason || 'Đã gửi yêu cầu xóa') : '' },
+      ]}
+    />}
+    </div>
+    </div>
   )
 }

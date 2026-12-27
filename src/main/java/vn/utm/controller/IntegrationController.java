@@ -139,7 +139,9 @@ public class IntegrationController {
         List<FlightPlan> activePlans = flights.findAll().stream()
                 .filter(f -> f.isActive() && f.getDeletedAt() == null
                         && (f.getStatus() == FlightStatus.APPROVED || f.getStatus() == FlightStatus.ACTIVE))
-                .sorted(Comparator.comparing(FlightPlan::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(Comparator
+                        .comparingInt((FlightPlan f) -> f.getStatus() == FlightStatus.ACTIVE ? 0 : 1)
+                        .thenComparing(FlightPlan::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
 
         Map<UUID, FlightPlan> latestPlanByDrone = new HashMap<>();

@@ -263,13 +263,9 @@ public class MonitoringFeedbackService {
 
     private void recordSystemLog(UserAccount actor, String actionType, String details) {
         if (logs == null) return;
-        SystemLog entry = new SystemLog();
-        entry.setUser(actor);
-        entry.setActionType(actionType);
         String safe = details == null ? "" : details;
-        entry.setDetails(safe.length() > 500 ? safe.substring(0, 500) : safe);
-        if (actor != null) entry.recordActor(actor.getId());
-        logs.save(entry);
+        String trimmed = safe.length() > 500 ? safe.substring(0, 500) : safe;
+        logs.save(vn.utm.common.AuditLogHelper.build(actor, actionType, trimmed, null, null, null));
     }
 
     private static String summarizeDecision(Map<String, Object> entry) {

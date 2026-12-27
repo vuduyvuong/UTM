@@ -26,7 +26,14 @@ import type { DashboardSummary, MonitoringFeed, TabId, UserAccount } from '@/typ
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { IconAction } from '@/components/common/IconAction'
@@ -370,32 +377,6 @@ export function AppShell({
         </div>
 
         {renderNavList(collapsed)}
-
-        <Separator />
-        <div
-          className={cn(
-            'flex shrink-0 items-center gap-2.5 p-3',
-            collapsed && 'justify-center',
-          )}
-        >
-          <Avatar className="size-8 shrink-0">
-            {avatarSrc && <AvatarImage src={avatarSrc} alt={displayName} />}
-            <AvatarFallback className="text-xs font-medium">
-              {avatarInitials(displayName)}
-            </AvatarFallback>
-          </Avatar>
-          {!collapsed && (
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm font-medium">{displayName}</span>
-              <span className="truncate text-xs text-muted-foreground">{me.role}</span>
-            </div>
-          )}
-          {!collapsed && (
-            <IconAction label="Đăng xuất" onClick={onLogout}>
-              <LogOut />
-            </IconAction>
-          )}
-        </div>
       </aside>
 
       {/* Mobile Drawer */}
@@ -454,30 +435,61 @@ export function AppShell({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <IconAction
               label={theme === 'dark' ? 'Chuyển giao diện sáng' : 'Chuyển giao diện tối'}
               onClick={toggleTheme}
             >
               {theme === 'dark' ? <Sun /> : <Moon />}
             </IconAction>
-            {collapsed && (
-              <IconAction label="Đăng xuất" onClick={onLogout}>
-                <LogOut />
-              </IconAction>
-            )}
+
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label="Tài khoản cá nhân"
+                    className="flex cursor-pointer items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Avatar className="size-8 border border-border transition-opacity hover:opacity-85">
+                      {avatarSrc && <AvatarImage src={avatarSrc} alt={displayName} />}
+                      <AvatarFallback className="text-xs font-medium">
+                        {avatarInitials(displayName)}
+                      </AvatarFallback>
+                    </Avatar>
+                  </button>
+                }
+              />
+              <DropdownMenuContent align="end" className="w-56">
+                <div className="flex flex-col gap-0.5 px-2 py-1.5">
+                  <span className="truncate text-sm font-medium">{displayName}</span>
+                  <span className="truncate text-xs text-muted-foreground">{me.role}</span>
+                </div>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuItem onClick={() => onTabChange('profile')}>
+                    <UserCircle />
+                    Thông tin cá nhân
+                  </DropdownMenuItem>
+                  <DropdownMenuItem variant="destructive" onClick={onLogout}>
+                    <LogOut />
+                    Đăng xuất
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </header>
 
         {/* Scrollable Body Only */}
         <div className="flex-1 overflow-y-auto">
-          <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 p-4 sm:p-6">
+          <main className="mx-auto flex w-full min-w-0 max-w-[1720px] flex-col gap-5 p-4 sm:p-6">
             <div className="flex flex-col gap-1">
               <h1 className="text-2xl font-semibold tracking-tight">{pageMeta.title}</h1>
               <p className="text-sm text-muted-foreground">{pageMeta.description}</p>
             </div>
 
-            {isStaff && <KpiBar summary={summary} onJump={onTabChange} />}
+            <KpiBar summary={summary} isStaff={isStaff} onJump={onTabChange} />
 
             {children}
           </main>

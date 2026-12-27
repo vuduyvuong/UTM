@@ -220,6 +220,11 @@ export interface AuditLog {
   user?: { username?: string } | null
   actionType: string
   details: string
+  ipAddress?: string | null
+  targetType?: string | null
+  targetLabel?: string | null
+  beforePayload?: string | null
+  afterPayload?: string | null
 }
 
 export interface IntegrationDelivery {
@@ -244,6 +249,8 @@ export interface DashboardSummary {
   activeFlights?: number
   pendingFlights?: number
   totalLogs?: number
+  totalDrones?: number
+  pendingDrones?: number
 }
 
 export interface LogSummary {
