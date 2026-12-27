@@ -359,11 +359,8 @@ def generate_sdf() -> str:
       </link>
     </model>
 
-    <!-- === 5 DETAILED ROOFTOP VERTIPORTS === -->
+    <!-- === 7 DETAILED ROOFTOP VERTIPORTS === -->
 {chr(10).join(vertiports)}
-
-    <!-- === RIVERSIDE FIXED-WING UAV AIRFIELD === -->
-{airfield}
 
     <!-- Real 40 km² Da Nang 3D City Mesh (shared with Khối 4 utm-3d)
          Rotate +90° around X (roll = +pi/2) to convert glTF Y-up to Gazebo Z-up ENU -->

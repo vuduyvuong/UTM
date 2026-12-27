@@ -20,7 +20,6 @@ WORLD_NAME="danang_city_uav_world"
 
 # Resolve spawn pose (x,y,z,roll,pitch,yaw) by site
 case "$SPAWN_SITE" in
-  runway)        BASE_POSE="-236,355,3.8,0,0,1.5708" ;;
   rooftop_admin) BASE_POSE="-886.1,1393.9,114.9,0,0,0" ;;
   rooftop_west)  BASE_POSE="-975.5,838.0,105.9,0,0,0" ;;
   rooftop_north) BASE_POSE="249.1,1204.0,96.4,0,0,0" ;;
