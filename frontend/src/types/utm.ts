@@ -5,6 +5,7 @@ export type TabId =
   | 'drones'
   | 'crew'
   | 'flights'
+  | 'vertiports'
   | 'geozones'
   | 'safety'
   | 'monitoring'
@@ -14,6 +15,29 @@ export type TabId =
   | 'logs'
   | 'integrations'
   | 'profile'
+
+export interface VertiportRow {
+  id: string
+  code: string
+  name: string
+  padType: 'ROOFTOP_MULTIROTOR' | 'GROUND_FIXED_WING' | 'VTOL_HYBRID' | string
+  latitude: number
+  longitude: number
+  elevationM: number
+  widthM: number
+  lengthM: number
+  yawDeg: number
+  maxUavWeightKg: number
+  capacity: number
+  address?: string
+  description?: string
+  approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED' | string
+  approvalNote?: string
+  approvedBy?: string
+  ownerUsername?: string
+  ownerFullName?: string
+  createdAt?: string
+}
 
 export interface RecallTrajectoryEvent {
   eventType: string

@@ -17,6 +17,7 @@ public class InitialData implements CommandLineRunner {
     private final SafetyConfigRepository safetyConfigs;
     private final DroneRepository drones;
     private final CrewMemberRepository crewMembers;
+    private final VertiportRepository vertiports;
     private final AuthService auth;
     @Value("${utm.bootstrap.username:}") private String username;
     @Value("${utm.bootstrap.password:}") private String password;
@@ -25,13 +26,14 @@ public class InitialData implements CommandLineRunner {
 
     public InitialData(RoleRepository roles, UserAccountRepository users, GeozoneRepository geozones,
             SafetyConfigRepository safetyConfigs, DroneRepository drones, CrewMemberRepository crewMembers,
-            AuthService auth) {
+            VertiportRepository vertiports, AuthService auth) {
         this.roles = roles;
         this.users = users;
         this.geozones = geozones;
         this.safetyConfigs = safetyConfigs;
         this.drones = drones;
         this.crewMembers = crewMembers;
+        this.vertiports = vertiports;
         this.auth = auth;
     }
 
@@ -49,6 +51,7 @@ public class InitialData implements CommandLineRunner {
         seedStaffAccount(managerUsername, managerPassword, "Quản lý Không phận (Nhà nước)", "MANAGER");
         seedDefaultGeozones();
         seedDefaultSafetyConfigs();
+        seedDefaultVertiports();
         backfillLegacyRegistry();
     }
 
@@ -97,6 +100,35 @@ public class InitialData implements CommandLineRunner {
         cfg.setRequireCertForRestricted(true);
         cfg.setDescription("Khoảng cách tách biệt tối thiểu 50m ngang / 20m dọc; trần bay tối đa 120m AGL; tự động duyệt vùng xanh dưới 50m.");
         safetyConfigs.save(cfg);
+    }
+
+    private void seedDefaultVertiports() {
+        if (vertiports.count() > 0) return;
+        // 7 rooftop Vertiports aligned 1:1 with Gazebo danang_city_uav_world.sdf (origin 16.054, 108.2305)
+        saveVertiport("VP-DN-C1", "Vertiport Nóc Tòa Trung Tâm 1", "ROOFTOP_MULTIROTOR",
+                16.054823, 108.230768, 16.0, 13.0, 14.0, 100.0, "Khu trung tâm Đà Nẵng", "Bãi cất hạ cánh nóc tòa nhà mặc định đồng bộ Gazebo.");
+        saveVertiport("VP-DN-C2", "Vertiport Nóc Tòa Trung Tâm 2", "ROOFTOP_MULTIROTOR",
+                16.054495, 108.231257, 17.1, 13.0, 14.0, 100.0, "Khu trung tâm Đà Nẵng", "Bãi đáp nóc tòa nhà liền kề.");
+        saveVertiport("VP-DN-C3", "Vertiport Nóc Tòa Trung Tâm 3", "ROOFTOP_MULTIROTOR",
+                16.054919, 108.231227, 14.7, 11.0, 14.5, 95.0, "Khu trung tâm Đà Nẵng", "Bãi đáp nóc tòa nhà cụm trung tâm.");
+        saveVertiport("VP-DN-ADMIN", "Vertiport Nóc Tháp Hành Chính Bắc", "ROOFTOP_MULTIROTOR",
+                16.066522, 108.222215, 114.3, 32.0, 26.0, 175.0, "Bờ Tây Bắc Sông Hàn", "Bãi đáp nóc tòa tháp cao tầng 114.3m.");
+        saveVertiport("VP-DN-EAST", "Vertiport Nóc Cao Ốc Bờ Đông", "ROOFTOP_MULTIROTOR",
+                16.061283, 108.235535, 107.4, 17.5, 26.0, 105.0, "Bờ Đông Sông Hàn", "Bãi đáp nóc cao ốc bờ Đông 107.4m.");
+        saveVertiport("VP-DN-WEST", "Vertiport Nóc Tháp Cầu Rồng Tây", "ROOFTOP_MULTIROTOR",
+                16.061528, 108.221378, 105.6, 18.0, 11.8, 80.0, "Bờ Tây Cầu Rồng", "Bãi đáp nóc tòa tháp 105.6m gần Cầu Rồng.");
+    }
+
+    private void saveVertiport(String code, String name, String padType, double lat, double lng,
+            double elevM, double widthM, double lengthM, double yawDeg, String address, String desc) {
+        Vertiport v = new Vertiport();
+        v.setCode(code); v.setName(name); v.setPadType(padType);
+        v.setLatitude(lat); v.setLongitude(lng); v.setElevationM(elevM);
+        v.setWidthM(widthM); v.setLengthM(lengthM); v.setYawDeg(yawDeg);
+        v.setAddress(address); v.setDescription(desc);
+        v.setApprovalStatus("APPROVED"); v.setApprovedBy("system");
+        v.setApprovalNote("Bãi đáp chuẩn đồng bộ bản đồ 3D Đà Nẵng");
+        vertiports.save(v);
     }
 
     private void backfillLegacyRegistry() {

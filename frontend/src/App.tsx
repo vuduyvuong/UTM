@@ -19,6 +19,7 @@ import { RecallPage } from '@/pages/RecallPage'
 import { RolesPage } from '@/pages/RolesPage'
 import { SafetyPage } from '@/pages/SafetyPage'
 import { UsersPage } from '@/pages/UsersPage'
+import { VertiportsPage } from '@/pages/VertiportsPage'
 
 function defaultTabFor(user: UserAccount): TabId {
   if (user.role === 'MANAGER') return 'geozones'
@@ -172,6 +173,7 @@ function AppContent() {
       {activeTab === 'drones' && <DronesPage me={me} onDataChanged={() => void loadSummary()} />}
       {activeTab === 'crew' && <CrewPage me={me} onDataChanged={() => void loadSummary()} />}
       {activeTab === 'flights' && <FlightsPage me={me} onDataChanged={() => void loadSummary()} />}
+      {activeTab === 'vertiports' && <VertiportsPage me={me} onDataChanged={() => void loadSummary()} />}
       {activeTab === 'geozones' && <GeozonesPage me={me} onDataChanged={() => void loadSummary()} />}
       {activeTab === 'safety' && <SafetyPage me={me} onDataChanged={() => void loadSummary()} />}
       {activeTab === 'monitoring' && <MonitoringPage me={me} />}

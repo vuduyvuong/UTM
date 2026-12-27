@@ -272,3 +272,31 @@ CREATE INDEX ix_monitoring_decision_flight ON dbo.monitoring_decisions(flight_id
 
 IF OBJECT_ID('dbo.utm_migrations', 'U') IS NULL
     CREATE TABLE dbo.utm_migrations (migration_id VARCHAR(100) NOT NULL PRIMARY KEY, applied_at DATETIME2(6) NOT NULL);
+
+CREATE TABLE vertiports (
+    id UNIQUEIDENTIFIER NOT NULL PRIMARY KEY,
+    created_at DATETIME2(6) NOT NULL,
+    updated_at DATETIME2(6) NOT NULL,
+    created_by UNIQUEIDENTIFIER NULL,
+    updated_by UNIQUEIDENTIFIER NULL,
+    deleted_at DATETIME2(6) NULL,
+    deleted_by UNIQUEIDENTIFIER NULL,
+    is_active BIT NOT NULL DEFAULT 1,
+    code NVARCHAR(50) NOT NULL UNIQUE,
+    name NVARCHAR(160) NOT NULL,
+    pad_type NVARCHAR(30) NOT NULL DEFAULT 'ROOFTOP_MULTIROTOR',
+    latitude FLOAT NOT NULL,
+    longitude FLOAT NOT NULL,
+    elevation_m FLOAT NOT NULL DEFAULT 0,
+    width_m FLOAT NOT NULL DEFAULT 14,
+    length_m FLOAT NOT NULL DEFAULT 14,
+    yaw_deg FLOAT NOT NULL DEFAULT 0,
+    max_uav_weight_kg FLOAT NOT NULL DEFAULT 25,
+    capacity INT NOT NULL DEFAULT 2,
+    address NVARCHAR(255) NULL,
+    description NVARCHAR(500) NULL,
+    approval_status NVARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    approval_note NVARCHAR(300) NULL,
+    approved_by NVARCHAR(80) NULL,
+    owner_id UNIQUEIDENTIFIER NULL REFERENCES users(id)
+);

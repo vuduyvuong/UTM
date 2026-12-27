@@ -6,6 +6,7 @@ import {
   History,
   KeyRound,
   LogOut,
+  MapPin,
   Menu,
   Moon,
   Navigation,
@@ -159,6 +160,11 @@ export function AppShell({
             : 'Kế hoạch bay của tôi',
         icon: Plane,
       },
+      vertiports: {
+        id: 'vertiports',
+        label: isStaff ? 'Quản lý sân đáp' : 'Đăng ký sân đáp',
+        icon: MapPin,
+      },
       geozones: {
         id: 'geozones',
         label: isManager ? 'Quản lý không phận' : 'Vùng cấm bay',
@@ -210,6 +216,7 @@ export function AppShell({
       return [
         'drones',
         'users',
+        'vertiports',
         'geozones',
         'safety',
         'flights',
@@ -225,6 +232,7 @@ export function AppShell({
         'drones',
         'users',
         'roles',
+        'vertiports',
         'geozones',
         'safety',
         'flights',
@@ -236,8 +244,8 @@ export function AppShell({
       ].map((id) => map[id as TabId])
     }
     const opOrder: TabId[] = isBusinessOperator
-      ? ['drones', 'crew', 'flights', 'geozones', 'safety', 'monitoring', 'recall', 'logs', 'profile']
-      : ['drones', 'flights', 'geozones', 'safety', 'monitoring', 'recall', 'logs', 'profile']
+      ? ['drones', 'crew', 'vertiports', 'flights', 'geozones', 'safety', 'monitoring', 'recall', 'logs', 'profile']
+      : ['drones', 'vertiports', 'flights', 'geozones', 'safety', 'monitoring', 'recall', 'logs', 'profile']
     return opOrder.map((id) => map[id])
   }, [isAdmin, isManager, isStaff, isBusinessOperator])
 
@@ -250,6 +258,7 @@ export function AppShell({
         : isManager
           ? 'Giám sát & Hậu kiểm kế hoạch bay'
           : 'Kế hoạch bay của tôi',
+      vertiports: 'Sân đáp UAV (Vertiports)',
       geozones: 'Vùng cấm bay & Không phận',
       safety: 'Ngưỡng an toàn',
       monitoring: 'Giám sát chuyến bay',
@@ -270,6 +279,7 @@ export function AppShell({
         : isManager
           ? 'Theo dõi toàn bộ kế hoạch bay để hậu kiểm và xuất báo cáo.'
           : 'Nộp quỹ đạo 4D và theo dõi trạng thái phê duyệt.',
+      vertiports: 'Đăng ký, thẩm định và quản lý bãi cất/hạ cánh UAV trên nóc tòa nhà hoặc mặt đất.',
       geozones: 'Tra cứu và quản lý vùng cấm bay (NFZ/Restricted) và hạn chế động (UVR/TFR).',
       safety: 'Cấu hình tham số tách biệt tối thiểu và ngưỡng tự động duyệt.',
       monitoring:

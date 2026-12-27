@@ -271,3 +271,31 @@ CREATE INDEX ix_monitoring_decision_received ON monitoring_decisions(is_active, 
 CREATE INDEX ix_monitoring_decision_flight ON monitoring_decisions(flight_id);
 
 CREATE TABLE IF NOT EXISTS utm_migrations (migration_id VARCHAR(100) PRIMARY KEY, applied_at TIMESTAMP NOT NULL);
+
+CREATE TABLE vertiports (
+    id UUID NOT NULL PRIMARY KEY,
+    created_at TIMESTAMP(6) NOT NULL,
+    updated_at TIMESTAMP(6) NOT NULL,
+    created_by UUID NULL,
+    updated_by UUID NULL,
+    deleted_at TIMESTAMP(6) NULL,
+    deleted_by UUID NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    code VARCHAR(50) NOT NULL UNIQUE,
+    name VARCHAR(160) NOT NULL,
+    pad_type VARCHAR(30) NOT NULL DEFAULT 'ROOFTOP_MULTIROTOR',
+    latitude DOUBLE PRECISION NOT NULL,
+    longitude DOUBLE PRECISION NOT NULL,
+    elevation_m DOUBLE PRECISION NOT NULL DEFAULT 0,
+    width_m DOUBLE PRECISION NOT NULL DEFAULT 14,
+    length_m DOUBLE PRECISION NOT NULL DEFAULT 14,
+    yaw_deg DOUBLE PRECISION NOT NULL DEFAULT 0,
+    max_uav_weight_kg DOUBLE PRECISION NOT NULL DEFAULT 25,
+    capacity INT NOT NULL DEFAULT 2,
+    address VARCHAR(255) NULL,
+    description VARCHAR(500) NULL,
+    approval_status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    approval_note VARCHAR(300) NULL,
+    approved_by VARCHAR(80) NULL,
+    owner_id UUID NULL REFERENCES users(id)
+);
