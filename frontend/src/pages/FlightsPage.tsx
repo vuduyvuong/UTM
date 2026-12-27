@@ -1848,30 +1848,178 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
         durationMinutes >= 60
           ? `${Math.floor(durationMinutes / 60)}g ${durationMinutes % 60}p`
           : `${durationMinutes} phút`
-      return <PageInspector
-        title={`${flight.departureName || 'Điểm đi'} → ${flight.destinationName || 'Điểm đến'}`}
-        identity={flight.drone?.serialNumber || 'Chưa gán UAV'}
-        status={FLIGHT_STATUS_LABELS[flight.status] || flight.status}
-        stats={[
-          { label: 'Số UAV', value: flight.uavCount ?? 1 },
-          { label: 'Điểm 4D', value: `${points.length} điểm` },
-          { label: 'Trần bay max', value: ceiling },
-          { label: 'Thời lượng', value: durationLabel },
-        ]}
-        fields={[
-          { label: 'Cất cánh', value: flight.departureName || '' },
-          { label: 'Điểm đến', value: flight.destinationName || '' },
-          { label: 'Đơn vị', value: flight.operator?.companyName || flight.operator?.fullName || '' },
-          { label: 'Phi công', value: flight.crewMemberName || flight.operator?.fullName || '' },
-          { label: 'Chứng chỉ', value: flight.assignedCertificateCode || '' },
-          { label: 'Thời gian bay', value: `${formatTime(flight.startTime)} – ${formatTime(flight.endTime)}` },
-          { label: 'Người duyệt', value: flight.reviewedBy || flight.reviewedAt ? 'Quản trị viên' : '' },
-          { label: 'Thời gian duyệt', value: flight.reviewedAt ? formatTime(flight.reviewedAt) : '' },
-          { label: 'Ghi chú duyệt', value: flight.reviewNote || '' },
-        ]}
-      />
+      return (
+        <div className="flex flex-col gap-3">
+          <PageInspector
+            title={`${flight.departureName || 'Điểm đi'} → ${flight.destinationName || 'Điểm đến'}`}
+            identity={flight.drone?.serialNumber || 'Chưa gán UAV'}
+            status={FLIGHT_STATUS_LABELS[flight.status] || flight.status}
+            stats={[
+              { label: 'Số UAV', value: flight.uavCount ?? 1 },
+              { label: 'Điểm 4D', value: `${points.length} điểm` },
+              { label: 'Trần bay max', value: ceiling },
+              { label: 'Thời lượng', value: durationLabel },
+            ]}
+            fields={[
+              { label: 'Cất cánh', value: flight.departureName || '' },
+              { label: 'Điểm đến', value: flight.destinationName || '' },
+              { label: 'Đơn vị', value: flight.operator?.companyName || flight.operator?.fullName || '' },
+              { label: 'Phi công', value: flight.crewMemberName || flight.operator?.fullName || '' },
+              { label: 'Chứng chỉ', value: flight.assignedCertificateCode || '' },
+              { label: 'Thời gian bay', value: `${formatTime(flight.startTime)} – ${formatTime(flight.endTime)}` },
+              { label: 'Người duyệt', value: flight.reviewedBy || flight.reviewedAt ? 'Quản trị viên' : '' },
+              { label: 'Thời gian duyệt', value: flight.reviewedAt ? formatTime(flight.reviewedAt) : '' },
+              { label: 'Ghi chú duyệt', value: flight.reviewNote || '' },
+            ]}
+          />
+          <Strategic4DCheckCard
+            flight={flight}
+            onApplied={async () => {
+              await load()
+              onDataChanged?.()
+            }}
+          />
+        </div>
+      )
     })()}
     </div>
     </div>
+  )
+}
+
+interface StrategicCheckResult {
+  available?: boolean
+  hasConflict: boolean
+  computeMs?: number
+  checkedAgainstPlans?: number
+  message?: string
+  conflicts?: Array<{
+    type: string
+    withFlightId?: string
+    withZoneCode?: string
+    conflictTimeUtc?: string
+    minHorizontalM?: number
+    minVerticalM?: number
+    message: string
+  }>
+  suggestions?: Array<{
+    strategy: string
+    label: string
+    delaySec?: number
+    altitudeDeltaM?: number
+    resolvedPlan: Record<string, unknown>
+  }>
+}
+
+function Strategic4DCheckCard({
+  flight,
+  onApplied,
+}: {
+  flight: FlightPlan
+  onApplied: () => Promise<void>
+}) {
+  const [checking, setChecking] = React.useState(false)
+  const [applying, setApplying] = React.useState(false)
+  const [result, setResult] = React.useState<StrategicCheckResult | null>(null)
+
+  React.useEffect(() => {
+    setResult(null)
+  }, [flight.id])
+
+  async function runCheck() {
+    setChecking(true)
+    try {
+      const data = await api<StrategicCheckResult>(`/flights/${flight.id}/strategic-check`, 'POST')
+      setResult(data)
+    } catch (err) {
+      toast.add({
+        title: 'Lỗi kiểm tra chiến lược 4D',
+        description: err instanceof Error ? err.message : '',
+        type: 'error',
+      })
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  async function applySuggestion(resolvedPlan: Record<string, unknown>, label: string) {
+    setApplying(true)
+    try {
+      await api(`/flights/${flight.id}/apply-strategic-suggestion`, 'POST', resolvedPlan)
+      toast.add({ title: `Đã áp dụng gợi ý 4D: ${label}`, type: 'success' })
+      await onApplied()
+      const recheck = await api<StrategicCheckResult>(`/flights/${flight.id}/strategic-check`, 'POST')
+      setResult(recheck)
+    } catch (err) {
+      toast.add({
+        title: 'Không thể áp dụng gợi ý 4D',
+        description: err instanceof Error ? err.message : '',
+        type: 'error',
+      })
+    } finally {
+      setApplying(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center justify-between gap-2 text-sm">
+          <span>Kiểm tra Chiến lược 4D (Khối 3)</span>
+          <Button type="button" size="sm" variant="outline" onClick={() => void runCheck()} disabled={checking}>
+            {checking ? 'Đang kiểm...' : 'Kiểm tra 4D'}
+          </Button>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2 text-xs">
+        {!result ? (
+          <p className="text-muted-foreground">
+            Bấm <strong>Kiểm tra 4D</strong> để đối chiếu trùng lặp không gian–thời gian với các kế hoạch đã duyệt và vùng cấm bay trước khi phê duyệt.
+          </p>
+        ) : result.available === false ? (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-amber-700 dark:text-amber-300">
+            {result.message || 'Dịch vụ Chiến lược 4D (:8003) chưa bật.'}
+          </div>
+        ) : !result.hasConflict ? (
+          <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-emerald-700 dark:text-emerald-300">
+            <strong>An toàn 4D (0 xung đột)</strong> — đã đối chiếu {result.checkedAgainstPlans ?? 0} chuyến đang hoạt động ({result.computeMs ?? 0} ms).
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="rounded-md border border-rose-500/40 bg-rose-500/10 p-2.5 text-rose-700 dark:text-rose-300">
+              <strong>Phát hiện {result.conflicts?.length ?? 0} xung đột 4D:</strong>
+              <ul className="mt-1 list-disc space-y-1 pl-4">
+                {(result.conflicts || []).map((c, idx) => (
+                  <li key={idx}>{c.message}</li>
+                ))}
+              </ul>
+            </div>
+            {(result.suggestions || []).length > 0 && (
+              <div className="space-y-1.5">
+                <div className="font-semibold text-foreground">Gợi ý điều phối 0 xung đột:</div>
+                {(result.suggestions || []).map((s, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 p-2"
+                  >
+                    <span className="text-xs font-medium">{s.label}</span>
+                    {flight.status === 'PENDING' && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={applying}
+                        onClick={() => void applySuggestion(s.resolvedPlan, s.label)}
+                      >
+                        Áp dụng
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </CardContent>
+    </Card>
   )
 }
