@@ -152,11 +152,26 @@ if (-not $Token) {
     $env:UTM_MONITORING_TOKEN = $Token
 }
 
-# JAVA_HOME
-if (-not $env:JAVA_HOME) {
-    $java = Get-Command java -ErrorAction SilentlyContinue
-    if (-not $java) { throw "Khong tim thay Java (can JDK 21+)." }
-    $env:JAVA_HOME = Split-Path (Split-Path $java.Source)
+# JAVA_HOME (verify real JDK with javac.exe, avoid Oracle javapath shim)
+if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME "bin\javac.exe"))) {
+    $jdkRoots = @(
+        (Join-Path $env:USERPROFILE ".jdks"),
+        "C:\Program Files\Java",
+        "C:\Program Files\Eclipse Adoptium",
+        "C:\Program Files\Microsoft",
+        "C:\Program Files\Zulu"
+    ) | Where-Object { Test-Path $_ }
+    $javac = $jdkRoots | ForEach-Object {
+        Get-ChildItem -Path $_ -Filter "javac.exe" -Recurse -ErrorAction SilentlyContinue
+    } | Sort-Object FullName -Descending | Select-Object -First 1
+    if ($javac) {
+        $env:JAVA_HOME = Split-Path (Split-Path $javac.FullName -Parent) -Parent
+        $env:PATH = (Join-Path $env:JAVA_HOME "bin") + ";" + $env:PATH
+    } else {
+        $java = Get-Command java -ErrorAction SilentlyContinue
+        if (-not $java) { throw "Khong tim thay Java (can JDK 21+)." }
+        $env:JAVA_HOME = Split-Path (Split-Path $java.Source)
+    }
 }
 
 Write-Host ""
