@@ -51,6 +51,7 @@ $LogDir = Join-Path $Root "logs"
 $Services = @(
     @{ Name = "Khoi 1 - SkyPermit";      Port = 8080 },
     @{ Name = "Khoi 2 - PX4 Simulator";  Port = 8001 },
+    @{ Name = "Khoi 3 - Strategic 4D";   Port = 8003 },
     @{ Name = "Khoi 4 - Backend";        Port = 8000 },
     @{ Name = "Khoi 4 - Frontend 3D";    Port = 3000 },
     @{ Name = "Khoi 5 - Tactical";       Port = 8002 }
@@ -202,6 +203,14 @@ if (Test-PortListening 8001) {
 } else {
     Write-Host "[8001] Khoi 2 PX4 Simulator..." -ForegroundColor Yellow
     $null = Start-Service-Process "khoi2" $Python "-m uvicorn khoi2_px4_simulator.main:app --host 127.0.0.1 --port 8001" $Dir2
+}
+
+# ---------------------------------------------------------------- Khoi 3 (8003)
+if (Test-PortListening 8003) {
+    Write-Host "[8003] Khoi 3 Strategic 4D dang chay - bo qua" -ForegroundColor DarkGray
+} else {
+    Write-Host "[8003] Khoi 3 Strategic 4D..." -ForegroundColor Yellow
+    $null = Start-Service-Process "khoi3" $Python "-m uvicorn strategic.main:app --host 127.0.0.1 --port 8003" $Dir5
 }
 
 # ---------------------------------------------------------------- Khoi 4 backend (8000)
