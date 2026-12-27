@@ -5,15 +5,28 @@
 # Usage inside Ubuntu WSL2:
 #   bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh
 #   NUM_UAVS=2 bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh
-#   HEADLESS=1 NUM_UAVS=2 bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh
+#   SPAWN_SITE=runway UAV_MODEL=gz_standard_vtol bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh
+#   SPAWN_SITE=rooftop_admin bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh
 # ==============================================================================
 set -euo pipefail
 
 NUM_UAVS="${NUM_UAVS:-1}"
 HEADLESS="${HEADLESS:-0}"
+SPAWN_SITE="${SPAWN_SITE:-vertiport}"
+UAV_MODEL="${UAV_MODEL:-gz_x500}"
 PX4_DIR="${PX4_DIR:-$HOME/PX4-Autopilot}"
 SIM_REPO="/mnt/d/NCKH/UTM/utm-simulation"
 WORLD_NAME="danang_city_uav_world"
+
+# Resolve spawn pose (x,y,z,roll,pitch,yaw) by site
+case "$SPAWN_SITE" in
+  runway)        BASE_POSE="-236,355,3.8,0,0,1.5708" ;;
+  rooftop_admin) BASE_POSE="-886.1,1393.9,114.7,0,0,0" ;;
+  rooftop_east)  BASE_POSE="574.9,819.1,107.7,0,0,0" ;;
+  rooftop_west)  BASE_POSE="-975.5,838.0,105.9,0,0,0" ;;
+  rooftop_north) BASE_POSE="249.1,1204.0,96.3,0,0,0" ;;
+  *)             BASE_POSE="0,0,15.2,0,0,0" ;;
+esac
 
 export LIBGL_ALWAYS_SOFTWARE=1
 export QT_X11_NO_MITSHM=1
@@ -63,16 +76,16 @@ PIDS+=($!)
 sleep 2
 
 # 3. Launch PX4 SITL + Gazebo Da Nang world
-echo "[2/2] Khởi chạy ${NUM_UAVS} UAV x500 trong Gazebo (${WORLD_NAME})..."
+echo "[2/2] Khởi chạy ${NUM_UAVS} UAV (${UAV_MODEL}) tại '${SPAWN_SITE}' (${BASE_POSE}) trong Gazebo (${WORLD_NAME})..."
 cd "$PX4_DIR"
 
 if [ "$NUM_UAVS" -eq 1 ]; then
   if [ "$HEADLESS" = "1" ]; then
-    HEADLESS=1 PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,0,15.2,0,0,0" \
-      make px4_sitl gz_x500
+    HEADLESS=1 PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="$BASE_POSE" \
+      make px4_sitl "$UAV_MODEL"
   else
-    PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,0,15.2,0,0,0" \
-      make px4_sitl gz_x500
+    PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="$BASE_POSE" \
+      make px4_sitl "$UAV_MODEL"
   fi
 else
   # Multi-UAV: launch instance 0 first (starts Gazebo server/GUI), then instances 1..N-1
