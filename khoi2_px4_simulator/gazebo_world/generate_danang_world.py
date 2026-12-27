@@ -41,42 +41,40 @@ def build_rooftop_vertiport(
     x: float,
     y: float,
     roof_z: float,
-    size_m: float = 22.0,
+    size_m: float = 15.0,
 ) -> str:
-    """Builds a detailed rooftop UAV Vertiport whose top landing deck is at exact z = roof_z."""
+    """Builds a sleek rooftop UAV Vertiport sitting flush on top of a real building roof (roof_z)."""
     half = size_m / 2.0
-    deck_thick = 0.5
-    pad_center_z = roof_z - deck_thick / 2.0
-    top = deck_thick / 2.0  # local z of deck surface (+0.25)
+    deck_thick = 0.20
+    pad_center_z = roof_z + deck_thick / 2.0
+    top = deck_thick / 2.0  # local z of deck top surface (+0.10)
     ring_r = round(size_m * 0.34, 2)
     h_len = round(size_m * 0.28, 2)
-    h_w = round(max(0.45, size_m * 0.045), 2)
+    h_w = round(max(0.38, size_m * 0.045), 2)
     h_off = round(size_m * 0.11, 2)
-    rail_off = round(half - 0.3, 2)
-    beacon_off = round(half - 0.9, 2)
+    rail_off = round(half - 0.22, 2)
+    beacon_off = round(half - 0.65, 2)
 
     parts = [
-        # Main dark slate concrete deck
-        _box_visual("deck_concrete", "0 0 0 0 0 0", f"{size_m} {size_m} {deck_thick}", "0.15 0.20 0.28 1"),
+        # Sleek dark slate helipad mat sitting flush on the building roof
+        _box_visual("deck_concrete", "0 0 0 0 0 0", f"{size_m:.1f} {size_m:.1f} {deck_thick}", "0.15 0.20 0.28 1"),
         # Yellow FATO outer ring + dark inner cutout circle
         _cyl_visual("fato_ring_yellow", f"0 0 {top + 0.015:.3f} 0 0 0", ring_r, 0.03, "0.96 0.78 0.12 1"),
-        _cyl_visual("fato_inner_deck", f"0 0 {top + 0.025:.3f} 0 0 0", round(ring_r - 0.55, 2), 0.03, "0.15 0.20 0.28 1"),
+        _cyl_visual("fato_inner_deck", f"0 0 {top + 0.025:.3f} 0 0 0", round(ring_r - 0.45, 2), 0.03, "0.15 0.20 0.28 1"),
         # Crisp white ICAO 'H' marking (left leg, right leg, crossbar)
         _box_visual("icao_h_left", f"{-h_off} 0 {top + 0.045:.3f} 0 0 0", f"{h_w} {h_len} 0.03", "0.97 0.98 1.0 1"),
         _box_visual("icao_h_right", f"{h_off} 0 {top + 0.045:.3f} 0 0 0", f"{h_w} {h_len} 0.03", "0.97 0.98 1.0 1"),
         _box_visual("icao_h_bar", f"0 0 {top + 0.045:.3f} 0 0 0", f"{h_off * 2:.2f} {h_w} 0.03", "0.97 0.98 1.0 1"),
-        # Perimeter safety border strips (yellow/amber hazard edge)
-        _box_visual("rail_north", f"0 {rail_off} {top + 0.22:.3f} 0 0 0", f"{size_m:.1f} 0.22 0.44", "0.92 0.65 0.10 1"),
-        _box_visual("rail_south", f"0 {-rail_off} {top + 0.22:.3f} 0 0 0", f"{size_m:.1f} 0.22 0.44", "0.92 0.65 0.10 1"),
-        _box_visual("rail_east", f"{rail_off} 0 {top + 0.22:.3f} 0 0 0", f"0.22 {size_m:.1f} 0.44", "0.92 0.65 0.10 1"),
-        _box_visual("rail_west", f"{-rail_off} 0 {top + 0.22:.3f} 0 0 0", f"0.22 {size_m:.1f} 0.44", "0.92 0.65 0.10 1"),
+        # Low perimeter safety curb (yellow hazard border)
+        _box_visual("rail_north", f"0 {rail_off} {top + 0.16:.3f} 0 0 0", f"{size_m:.1f} 0.18 0.32", "0.92 0.65 0.10 1"),
+        _box_visual("rail_south", f"0 {-rail_off} {top + 0.16:.3f} 0 0 0", f"{size_m:.1f} 0.18 0.32", "0.92 0.65 0.10 1"),
+        _box_visual("rail_east", f"{rail_off} 0 {top + 0.16:.3f} 0 0 0", f"0.18 {size_m:.1f} 0.32", "0.92 0.65 0.10 1"),
+        _box_visual("rail_west", f"{-rail_off} 0 {top + 0.16:.3f} 0 0 0", f"0.18 {size_m:.1f} 0.32", "0.92 0.65 0.10 1"),
         # 4 corner green LED approach beacons
-        _cyl_visual("beacon_ne", f"{beacon_off} {beacon_off} {top + 0.35:.3f} 0 0 0", 0.35, 0.7, "0.10 0.95 0.45 1"),
-        _cyl_visual("beacon_nw", f"{-beacon_off} {beacon_off} {top + 0.35:.3f} 0 0 0", 0.35, 0.7, "0.10 0.95 0.45 1"),
-        _cyl_visual("beacon_se", f"{beacon_off} {-beacon_off} {top + 0.35:.3f} 0 0 0", 0.35, 0.7, "0.10 0.95 0.45 1"),
-        _cyl_visual("beacon_sw", f"{-beacon_off} {-beacon_off} {top + 0.35:.3f} 0 0 0", 0.35, 0.7, "0.10 0.95 0.45 1"),
-        # Small corner equipment / telemetry cabinet
-        _box_visual("comms_box", f"{half - 1.8:.2f} {half - 1.8:.2f} {top + 0.75:.3f} 0 0 0", "1.6 1.2 1.5", "0.82 0.86 0.90 1"),
+        _cyl_visual("beacon_ne", f"{beacon_off} {beacon_off} {top + 0.25:.3f} 0 0 0", 0.25, 0.5, "0.10 0.95 0.45 1"),
+        _cyl_visual("beacon_nw", f"{-beacon_off} {beacon_off} {top + 0.25:.3f} 0 0 0", 0.25, 0.5, "0.10 0.95 0.45 1"),
+        _cyl_visual("beacon_se", f"{beacon_off} {-beacon_off} {top + 0.25:.3f} 0 0 0", 0.25, 0.5, "0.10 0.95 0.45 1"),
+        _cyl_visual("beacon_sw", f"{-beacon_off} {-beacon_off} {top + 0.25:.3f} 0 0 0", 0.25, 0.5, "0.10 0.95 0.45 1"),
     ]
 
     visuals_xml = "\n".join(parts)
@@ -190,17 +188,22 @@ def build_fixed_wing_riverside_airfield(x: float = -220.0, y: float = 460.0, gro
 
 
 def generate_sdf() -> str:
+    # Exact flat building rooftops extracted from overview.glb vertices (flush & fitted inside each roof!)
     vertiports = [
-        # 1. Central Origin Vertiport (default x500_0 spawn)
-        build_rooftop_vertiport("vertiport_rooftop_origin", 0.0, 0.0, 15.0, size_m=24.0),
-        # 2. North-West Tallest Tower (Admin Center / Novotel zone, H=114.3m)
-        build_rooftop_vertiport("vertiport_rooftop_admin_tower", -886.1, 1393.9, 114.5, size_m=22.0),
-        # 3. East Bank Skyscraper (H=107.3m)
-        build_rooftop_vertiport("vertiport_rooftop_east_tower", 574.9, 819.1, 107.5, size_m=26.0),
-        # 4. Dragon Bridge West High-Rise (H=105.5m)
-        build_rooftop_vertiport("vertiport_rooftop_dragon_west", -975.5, 838.0, 105.7, size_m=16.0),
-        # 5. Song Han North-East Tower (H=95.9m)
-        build_rooftop_vertiport("vertiport_rooftop_sontra_tower", 249.1, 1204.0, 96.1, size_m=24.0),
+        # 1. Central Building 1 (default x500_0 spawn: roof 18.4x17.7m at H=16.0m)
+        build_rooftop_vertiport("vertiport_rooftop_center_1", 28.7, 91.7, 16.0, size_m=15.0),
+        # 2. Central Building 2 (neighbor: roof 18.4x17.7m at H=17.0m)
+        build_rooftop_vertiport("vertiport_rooftop_center_2", 81.0, 55.1, 17.0, size_m=15.0),
+        # 3. Central Building 3 (neighbor: roof 21.5x18.7m at H=14.0m)
+        build_rooftop_vertiport("vertiport_rooftop_center_3", 104.8, 56.1, 14.0, size_m=16.0),
+        # 4. Central Building 4 (neighbor: roof 20.1x34.7m at H=14.5m)
+        build_rooftop_vertiport("vertiport_rooftop_center_4", 78.7, 90.3, 14.5, size_m=17.0),
+        # 5. North-West Tallest Tower (Admin Center / Novotel: roof 43.2x35.7m at H=114.5m)
+        build_rooftop_vertiport("vertiport_rooftop_admin_tower", -886.1, 1393.9, 114.5, size_m=28.0),
+        # 6. Dragon Bridge West High-Rise (roof 17.7x24.0m at H=105.5m)
+        build_rooftop_vertiport("vertiport_rooftop_dragon_west", -975.5, 838.0, 105.5, size_m=14.5),
+        # 7. Song Han North-East Tower (roof 45.2x50.0m at H=96.0m)
+        build_rooftop_vertiport("vertiport_rooftop_sontra_tower", 249.1, 1204.0, 96.0, size_m=30.0),
     ]
     airfield = build_fixed_wing_riverside_airfield(x=-220.0, y=460.0, ground_z=3.5)
 
@@ -246,7 +249,7 @@ def generate_sdf() -> str:
         <scene>scene</scene>
         <ambient_light>0.65 0.68 0.72 1</ambient_light>
         <background_color>0.68 0.84 0.96 1</background_color>
-        <camera_pose>-14 -14 26 0 0.45 0.785</camera_pose>
+        <camera_pose>14 76 28 0 0.48 0.785</camera_pose>
         <camera_clip>
           <near>0.25</near>
           <far>25000</far>
