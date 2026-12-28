@@ -21,10 +21,12 @@ from __future__ import annotations
 import logging
 import math
 import os
+import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from .mavlink_bridge import PX4SitlEngine, SimulatedUAV, Waypoint4D, _move_lat_lon
@@ -489,24 +491,55 @@ def _parse_mavlink_ports(raw: str) -> List[int]:
     return ports or [14540, 14541]
 
 
+# Known clean rooftop Vertiport spawn poses in danang_city_uav_world.sdf (x, y, z)
+ROOFTOP_SPAWN_POSES: List[Tuple[float, float, float]] = [
+    (28.73, 91.66, 16.4),
+    (81.01, 55.12, 17.5),
+    (77.77, 102.30, 15.1),
+    (210.93, 16.51, 19.9),
+]
+
+
 class PX4GazeboLiveEngine(PX4SitlEngine):
     """
     Drop-in replacement for PX4SitlEngine backed by real PX4 SITL + Gazebo MAVLink links.
     Any UAV bound to a live PX4 instance streams real Gazebo physics/GPS telemetry and executes
     real PX4 missions & tactical commands; unbound UAVs fall back cleanly to 6-DOF simulation.
+    When PX4_AUTO_SPAWN=1 (default in launch_px4_gazebo.sh), approving a new flight plan
+    automatically spawns a fresh x500 instance inside the running Gazebo Da Nang world.
     """
 
-    def __init__(self, ports: Optional[List[int]] = None, bind_host: str = "0.0.0.0") -> None:
+    def __init__(
+        self,
+        ports: Optional[List[int]] = None,
+        bind_host: str = "0.0.0.0",
+        auto_spawn: Optional[bool] = None,
+        max_auto_spawn: Optional[int] = None,
+    ) -> None:
         super().__init__()
         # In real PX4 + Gazebo mode, remove hardcoded mock uav-1/uav-2 so only real UAVs
         # approved/synced from Khối 1 (:8080) fly and appear in Khối 4 (:3000) & Khối 5 (:8002).
         self.uavs.clear()
         self.source_mode = "PX4_GAZEBO_LIVE"
         self.gazebo_world = "danang_city_uav_world.sdf"
+        self.bind_host = bind_host
         env_ports = _parse_mavlink_ports(os.environ.get("PX4_MAVLINK_PORTS", "14540,14541"))
-        self.ports = ports if ports is not None else env_ports
+        self.ports = list(ports) if ports is not None else env_ports
+        self.auto_spawn_enabled = (
+            auto_spawn
+            if auto_spawn is not None
+            else os.environ.get("PX4_AUTO_SPAWN", "0").strip().lower() in ("1", "true", "yes")
+        )
+        self.max_auto_spawn = (
+            max_auto_spawn
+            if max_auto_spawn is not None
+            else max(1, min(8, int(os.environ.get("PX4_MAX_AUTO_SPAWN", "4"))))
+        )
+        self.px4_dir = Path(os.environ.get("PX4_DIR", str(Path.home() / "PX4-Autopilot")))
         self.links: Dict[int, LivePX4Link] = {p: LivePX4Link(p, bind_host=bind_host) for p in self.ports}
         self._uav_port_map: Dict[str, int] = {}
+        self._spawned_procs: Dict[int, subprocess.Popen] = {}
+        self._spawn_lock = threading.Lock()
         self._start_links()
 
     def _start_links(self) -> None:
@@ -516,6 +549,89 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
     def close(self) -> None:
         for link in self.links.values():
             link.stop()
+        for proc in self._spawned_procs.values():
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        self._spawned_procs.clear()
+
+    def _auto_spawn_px4_instance(self, uav_id: str) -> Optional[LivePX4Link]:
+        """Dynamically spawns a new standalone PX4 x500 instance in the running Gazebo world."""
+        with self._spawn_lock:
+            if not self.auto_spawn_enabled:
+                return None
+            if len(self.ports) >= self.max_auto_spawn:
+                logger.warning(
+                    "Auto-spawn cap (%d) reached; '%s' will run on 6-DOF fallback",
+                    self.max_auto_spawn,
+                    uav_id,
+                )
+                return None
+            px4_bin = self.px4_dir / "build" / "px4_sitl_default" / "bin" / "px4"
+            if not px4_bin.is_file():
+                logger.warning("PX4 binary not found at %s; cannot auto-spawn '%s'", px4_bin, uav_id)
+                return None
+
+            # Pick next free instance index & UDP port (14540 + inst_idx)
+            used_ports = set(self.ports)
+            inst_idx = 0
+            while (14540 + inst_idx) in used_ports:
+                inst_idx += 1
+            new_port = 14540 + inst_idx
+
+            # Place on a clean Da Nang rooftop Vertiport so it never spawns inside a building
+            rx, ry, rz = ROOFTOP_SPAWN_POSES[inst_idx % len(ROOFTOP_SPAWN_POSES)]
+            pose_str = f"{rx},{ry},{rz},0,0,0"
+
+            new_link = LivePX4Link(new_port, bind_host=self.bind_host)
+            new_link.start()
+            self.ports.append(new_port)
+            self.links[new_port] = new_link
+            self._uav_port_map[uav_id] = new_port
+
+            env = os.environ.copy()
+            models_dir = str(self.px4_dir / "Tools" / "simulation" / "gz" / "models")
+            worlds_dir = str(self.px4_dir / "Tools" / "simulation" / "gz" / "worlds")
+            prev_res = env.get("GZ_SIM_RESOURCE_PATH", "")
+            env["GZ_SIM_RESOURCE_PATH"] = f"{models_dir}:{worlds_dir}" + (f":{prev_res}" if prev_res else "")
+            env["PX4_GZ_STANDALONE"] = "1"
+            env["PX4_SYS_AUTOSTART"] = "4001"
+            env["PX4_SIM_MODEL"] = "gz_x500"
+            env["PX4_GZ_WORLD"] = "danang_city_uav_world"
+            env["PX4_GZ_MODEL_POSE"] = pose_str
+
+            try:
+                proc = subprocess.Popen(
+                    [str(px4_bin), "-i", str(inst_idx), "-d"],
+                    cwd=str(self.px4_dir),
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                self._spawned_procs[new_port] = proc
+                logger.info(
+                    "Auto-spawned x500_%d in Gazebo at (%s) on UDP:%d for UAV '%s' (PID %d)",
+                    inst_idx,
+                    pose_str,
+                    new_port,
+                    uav_id,
+                    proc.pid,
+                )
+                return new_link
+            except Exception as exc:
+                logger.error("Failed to auto-spawn x500_%d for '%s': %s", inst_idx, uav_id, exc)
+                return None
+
+    def _wait_and_upload_mission(self, link: LivePX4Link, waypoints: List[Waypoint4D], timeout_sec: float = 30.0) -> None:
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            if link.is_fresh():
+                time.sleep(2.0)  # brief settle for EKF2 GPS convergence
+                link.upload_and_start_mission(waypoints, auto_start=True)
+                return
+            time.sleep(0.5)
+        logger.warning("Timed out waiting for auto-spawned PX4 on UDP:%d to become fresh", link.udp_port)
 
     def _resolve_link_for_uav(self, uav_id: str, prefer_takeover: bool = False) -> Optional[LivePX4Link]:
         if uav_id in self._uav_port_map:
@@ -544,6 +660,9 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
         return {
             "backend": self.source_mode,
             "pymavlink_available": PYMAVLINK_AVAILABLE,
+            "auto_spawn_enabled": self.auto_spawn_enabled,
+            "max_auto_spawn": self.max_auto_spawn,
+            "auto_spawned_ports": sorted(self._spawned_procs.keys()),
             "ports": {
                 str(p): {
                     "connected": link.state.connected,
@@ -580,16 +699,30 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
         uav_id = result["uav_id"]
         uav = self.uavs.get(uav_id)
         link = self._resolve_link_for_uav(uav_id, prefer_takeover=True)
-        if uav is not None and link is not None and link.state.connected:
-            threading.Thread(
-                target=link.upload_and_start_mission,
-                args=(list(uav.waypoints), True),
-                daemon=True,
-            ).start()
+        auto_spawned = False
+        if link is None and uav is not None and self.auto_spawn_enabled:
+            link = self._auto_spawn_px4_instance(uav_id)
+            auto_spawned = link is not None
+
+        if uav is not None and link is not None:
+            if link.state.connected and not auto_spawned:
+                threading.Thread(
+                    target=link.upload_and_start_mission,
+                    args=(list(uav.waypoints), True),
+                    daemon=True,
+                ).start()
+            else:
+                threading.Thread(
+                    target=self._wait_and_upload_mission,
+                    args=(link, list(uav.waypoints)),
+                    daemon=True,
+                ).start()
             result["px4_mission_dispatched"] = True
+            result["px4_auto_spawned"] = auto_spawned
             result["px4_udp_port"] = link.udp_port
         else:
             result["px4_mission_dispatched"] = False
+            result["px4_auto_spawned"] = False
         return result
 
     def execute_command(

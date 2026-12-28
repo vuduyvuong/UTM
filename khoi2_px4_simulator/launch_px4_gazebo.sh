@@ -63,12 +63,17 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# 2. Start Khối 2 FastAPI Bridge in live PX4 Gazebo mode on :8001
-echo "[1/2] Khởi chạy Khối 2 Bridge (:8001) với KHOI2_SIM_BACKEND=px4_gazebo (UDP: ${PORTS})..."
+# 2. Start Khối 2 FastAPI Bridge in live PX4 Gazebo mode on :8001 (with auto-spawn enabled)
+PX4_AUTO_SPAWN="${PX4_AUTO_SPAWN:-1}"
+PX4_MAX_AUTO_SPAWN="${PX4_MAX_AUTO_SPAWN:-4}"
+echo "[1/2] Khởi chạy Khối 2 Bridge (:8001) với KHOI2_SIM_BACKEND=px4_gazebo (UDP: ${PORTS}, AUTO_SPAWN=${PX4_AUTO_SPAWN}, MAX=${PX4_MAX_AUTO_SPAWN})..."
 (
   cd "$SIM_REPO"
   KHOI2_SIM_BACKEND=px4_gazebo \
   PX4_MAVLINK_PORTS="$PORTS" \
+  PX4_AUTO_SPAWN="$PX4_AUTO_SPAWN" \
+  PX4_MAX_AUTO_SPAWN="$PX4_MAX_AUTO_SPAWN" \
+  PX4_DIR="$PX4_DIR" \
   python3 -m uvicorn khoi2_px4_simulator.main:app --host 0.0.0.0 --port 8001
 ) &
 PIDS+=($!)

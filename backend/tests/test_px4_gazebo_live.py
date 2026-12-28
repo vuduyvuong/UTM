@@ -74,5 +74,6 @@ def test_px4_gazebo_live_engine_overrides_telemetry_when_link_is_fresh():
         status = engine.get_live_link_status()
         assert status["ports"]["19540"]["fresh"] is True
         assert status["uav_port_map"]["1234"] == 19540
+        assert status["auto_spawn_enabled"] is False
     finally:
         engine.close()
