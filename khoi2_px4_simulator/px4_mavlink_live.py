@@ -493,12 +493,15 @@ def _parse_mavlink_ports(raw: str, allow_empty: bool = False) -> List[int]:
     return [14540, 14541]
 
 
-# Known clean rooftop Vertiport spawn poses in danang_city_uav_world.sdf (x, y, z)
+# All 7 clean rooftop Vertiport spawn poses in danang_city_uav_world.sdf (x, y, z)
 ROOFTOP_SPAWN_POSES: List[Tuple[float, float, float]] = [
     (28.73, 91.66, 16.4),
     (81.01, 55.12, 17.5),
     (77.77, 102.30, 15.1),
     (210.93, 16.51, 19.9),
+    (-886.11, 1393.94, 114.7),
+    (538.49, 810.67, 107.8),
+    (-975.59, 838.07, 106.0),
 ]
 
 
@@ -536,7 +539,7 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
         self.max_auto_spawn = (
             max_auto_spawn
             if max_auto_spawn is not None
-            else max(1, min(8, int(os.environ.get("PX4_MAX_AUTO_SPAWN", "4"))))
+            else max(1, min(16, int(os.environ.get("PX4_MAX_AUTO_SPAWN", "10"))))
         )
         self.px4_dir = Path(os.environ.get("PX4_DIR", str(Path.home() / "PX4-Autopilot")))
         self.links: Dict[int, LivePX4Link] = {p: LivePX4Link(p, bind_host=bind_host) for p in self.ports}
@@ -583,9 +586,12 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
                 inst_idx += 1
             new_port = 14540 + inst_idx
 
-            # Place on a clean Da Nang rooftop Vertiport so it never spawns inside a building
-            rx, ry, rz = ROOFTOP_SPAWN_POSES[inst_idx % len(ROOFTOP_SPAWN_POSES)]
-            pose_str = f"{rx},{ry},{rz},0,0,0"
+            # Place on a clean Da Nang rooftop Vertiport (offset slightly if > 7 UAVs share large rooftops)
+            base_idx = inst_idx % len(ROOFTOP_SPAWN_POSES)
+            slot = inst_idx // len(ROOFTOP_SPAWN_POSES)
+            rx, ry, rz = ROOFTOP_SPAWN_POSES[base_idx]
+            rx += slot * 3.0
+            pose_str = f"{rx:.2f},{ry:.2f},{rz:.2f},0,0,0"
 
             new_link = LivePX4Link(new_port, bind_host=self.bind_host)
             new_link.start()

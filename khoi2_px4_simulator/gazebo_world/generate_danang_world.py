@@ -345,7 +345,8 @@ def generate_sdf() -> str:
       <direction>-0.4 0.3 -0.85</direction>
     </light>
 
-    <!-- Fast flat ground collision plane (z = 0) -->
+    <!-- Fast flat ground plane (collision at z=0, soft urban matte visual at z=-0.15 so
+         satellite-textured overview.glb shows on top while missing tiles never look blinding white) -->
     <model name="city_ground_collision">
       <static>true</static>
       <pose>0 0 -0.5 0 0 0</pose>
@@ -356,6 +357,14 @@ def generate_sdf() -> str:
             <friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction>
           </surface>
         </collision>
+        <visual name="ground_backdrop">
+          <pose>0 0 -0.15 0 0 0</pose>
+          <geometry><box><size>12000 12000 1</size></box></geometry>
+          <material>
+            <ambient>0.36 0.39 0.37 1</ambient>
+            <diffuse>0.40 0.43 0.41 1</diffuse>
+          </material>
+        </visual>
       </link>
     </model>
 
