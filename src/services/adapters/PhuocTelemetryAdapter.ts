@@ -34,6 +34,11 @@ export interface PhuocRawUavTelemetry {
   drone_id?: string;
   system_id?: number;
   callsign?: string;
+  simulator_source?: {
+    engine?: string;
+    gazebo_world?: string;
+    target_waypoint_index?: number;
+  };
   // Exact nested PX4 / FastAPI bridge payload (ws://localhost:8000/ws/telemetry 10Hz)
   status?: {
     connected?: boolean;
@@ -292,6 +297,10 @@ export class PhuocTelemetryAdapter {
     const flatLat = nestedPx4Pos?.latitude ?? p.lat ?? p.latitude;
     const flatLon = nestedPx4Pos?.longitude ?? p.lon ?? p.lng ?? p.longitude;
     const hasFlatOrPx4Wgs84 = typeof flatLat === 'number' && typeof flatLon === 'number';
+    if (hasFlatOrPx4Wgs84 && Math.abs(flatLat!) < 1e-6 && Math.abs(flatLon!) < 1e-6) {
+      errors.push('Tọa độ GPS (0, 0) chưa khóa vị trí (PX4 EKF2 đang khởi tạo)');
+      return { receivedFields: received, inferredFields: inferred, missingFields: missing, errors };
+    }
     const flatRelAlt =
       nestedPx4Pos?.relative_altitude_m ??
       p.rel_alt ??
@@ -361,6 +370,20 @@ export class PhuocTelemetryAdapter {
       inferred.push('uav.id (mặc định "UAV-PX4-01" cho luồng đơn PX4/FastAPI)');
     }
 
+    // Align rooftop launches in PX4_GAZEBO_LIVE (where relative_altitude_m starts at 0 on a 114m tower)
+    const isPx4GazeboLive = Boolean(p.simulator_source?.engine?.toUpperCase().includes('PX4_GAZEBO_LIVE'));
+    let resolvedFlatAgl: number | undefined =
+      typeof flatRelAlt === 'number' ? Math.max(0, flatRelAlt) : undefined;
+    if (isPx4GazeboLive && typeof flatRelAlt === 'number' && typeof flatMslAlt === 'number') {
+      const gazeboHeightAboveDatumM = Math.max(0, flatMslAlt - 4.2);
+      if (gazeboHeightAboveDatumM > flatRelAlt + 5.0) {
+        resolvedFlatAgl = Math.round(gazeboHeightAboveDatumM * 100) / 100;
+        inferred.push(
+          `altitudeAGL_m: chuẩn hóa từ altitude_msl_m (${flatMslAlt}m) - 4.2m = ${resolvedFlatAgl}m cho cất cánh nóc tòa nhà Gazebo`
+        );
+      }
+    }
+
     const u = p.uav || {
       id: p.uav_id || p.id || p.drone_id || (hasFlatOrPx4Wgs84 ? 'UAV-PX4-01' : undefined),
       callsign:
@@ -374,7 +397,7 @@ export class PhuocTelemetryAdapter {
         ? {
             latitude: flatLat,
             longitude: flatLon,
-            altitudeAGL_m: typeof flatRelAlt === 'number' ? Math.max(0, flatRelAlt) : undefined,
+            altitudeAGL_m: resolvedFlatAgl,
             altitudeMSL_m: typeof flatRelAlt !== 'number' && typeof flatMslAlt === 'number' ? flatMslAlt : undefined,
           }
         : p.localPosition

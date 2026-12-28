@@ -19,7 +19,6 @@ export const BottomBar: React.FC = () => {
     droppedPacketsCount,
     outOfOrderCount,
     vuongOutboundEnabled,
-    setVuongOutboundEnabled,
     inspectTimeUtc,
     inspectPlaying,
     sampleIntervalSec,
@@ -178,19 +177,17 @@ export const BottomBar: React.FC = () => {
         >
           Vùng cấm: {restrictedZones.filter((z) => z.active).length}
         </span>
-        <button
-          type="button"
-          onClick={() => setVuongOutboundEnabled(!vuongOutboundEnabled)}
-          title="Bật/tắt tự động gửi tiến độ về Khối 1 (:8080)"
-          className={`flex items-center gap-1 px-2 py-0.5 rounded border transition-colors ${
+        <span
+          title="Trạng thái tự động báo cáo tiến độ về Khối 1 (:8080) — chỉ đọc đối với vai trò Giám sát"
+          className={`flex items-center gap-1 px-2 py-0.5 rounded border ${
             vuongOutboundEnabled
-              ? 'text-emerald-400 bg-emerald-950/60 border-emerald-800/80 hover:bg-emerald-950'
-              : 'text-slate-400 bg-slate-900 border-slate-700 hover:text-slate-200'
+              ? 'text-emerald-400 bg-emerald-950/60 border-emerald-800/80'
+              : 'text-slate-400 bg-slate-900 border-slate-700'
           }`}
         >
           <Cpu className="w-3 h-3" />
           UTM OPS: {vuongOutboundEnabled ? '2s/lần' : 'TẠM DỪNG'}
-        </button>
+        </span>
       </div>
     </footer>
   );

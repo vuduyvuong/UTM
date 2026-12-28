@@ -430,4 +430,58 @@ describe('PhuocTelemetryAdapter & ASTM F3411 Integration Suite', () => {
     const feed = part5Bridge.generateSnapshot({ [state.uav_id]: state }, []);
     expect(feed.active_uav_states['uav-1']).toBeDefined();
   });
+
+  // Test 19: Chuẩn hóa độ cao nóc tòa nhà cho PX4_GAZEBO_LIVE & chặn tọa độ GPS (0, 0) chưa khóa EKF2
+  it('19. Chuẩn hóa độ cao nóc nhà PX4_GAZEBO_LIVE (msl - 4.2m), giữ OFFBOARD và chặn GPS (0, 0)', () => {
+    // Uninitialized EKF2 GPS (0, 0) must be rejected cleanly
+    const gpsNotLocked = {
+      uav_id: 'UAV-GZ-INIT',
+      simulator_source: { engine: 'PX4_GAZEBO_LIVE (UDP:14540)' },
+      status: { connected: true, armed: false, flight_mode: 'AUTO.READY', landed_state: 'ON_GROUND' },
+      position: { latitude: 0, longitude: 0, altitude_msl_m: 0, relative_altitude_m: 0 },
+    };
+    const badRes = ExternalTelemetryAdapter.analyzeAndAdapt(gpsNotLocked);
+    expect(badRes.telemetry).toBeUndefined();
+    expect(badRes.errors.length).toBeGreaterThan(0);
+
+    // Rooftop takeoff on 114.3m Admin Tower: relative_altitude_m=0 while altitude_msl_m=118.5
+    const rooftopLive = {
+      uav_id: 'UAV-GZ-ROOF',
+      simulator_source: { engine: 'PX4_GAZEBO_LIVE (UDP:14540)', gazebo_world: 'danang_city_uav_world' },
+      status: { connected: true, armed: false, flight_mode: 'AUTO.READY', landed_state: 'ON_GROUND' },
+      position: {
+        latitude: 16.066522,
+        longitude: 108.222215,
+        altitude_msl_m: 118.5,
+        relative_altitude_m: 0.0,
+      },
+      velocity: { groundspeed_m_s: 0.0, climb_rate_m_s: 0.0 },
+      attitude: { heading_deg: 175.0, yaw_deg: 175.0 },
+      battery: { remaining_percent: 99.0, voltage_v: 16.1 },
+      timestamps: { backend_timestamp: '2026-12-28T11:30:00Z' },
+    };
+    const roofRes = ExternalTelemetryAdapter.analyzeAndAdapt(rooftopLive);
+    expect(roofRes.errors).toEqual([]);
+    expect(roofRes.telemetry?.position.altitude_m).toBeCloseTo(114.3, 1);
+    expect(roofRes.telemetry?.status).toBe('IDLE');
+    expect(roofRes.telemetry?.velocity.heading_deg).toBe(175);
+
+    // Active tactical avoidance in OFFBOARD mode
+    const evadingLive = {
+      ...rooftopLive,
+      status: { connected: true, armed: true, flight_mode: 'OFFBOARD', landed_state: 'IN_AIR' },
+      position: {
+        latitude: 16.0666,
+        longitude: 108.223,
+        altitude_msl_m: 134.2,
+        relative_altitude_m: 15.7,
+      },
+      velocity: { groundspeed_m_s: 12.5, climb_rate_m_s: 1.5 },
+    };
+    const evadeRes = ExternalTelemetryAdapter.analyzeAndAdapt(evadingLive);
+    expect(evadeRes.errors).toEqual([]);
+    expect(evadeRes.telemetry?.flight_mode).toBe('OFFBOARD');
+    expect(evadeRes.telemetry?.status).toBe('FLYING');
+    expect(evadeRes.telemetry?.position.altitude_m).toBeCloseTo(130.0, 1);
+  });
 });

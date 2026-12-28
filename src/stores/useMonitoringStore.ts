@@ -15,14 +15,17 @@ import {
   postToVuong,
 } from '../services/dispatch/VuongOutboundService';
 import {
+  DEFAULT_DANANG_VERTIPORTS,
   fetchKhoi1Crew,
   fetchKhoi1Drones,
   fetchKhoi1FlightPlans,
   fetchKhoi1Geozones,
   fetchKhoi1SafetyConfigs,
+  fetchKhoi1Vertiports,
   Khoi1CrewInfo,
   Khoi1DroneInfo,
   Khoi1SafetyConfig,
+  Khoi1Vertiport,
   resolveKhoi1PlansUrl,
 } from '../services/dispatch/Khoi1SyncService';
 import { DANANG_RESTRICTED_ZONES } from '../data/danangAirspace';
@@ -53,6 +56,7 @@ interface MonitoringStoreState {
   selectedPlanId: string | null;
   flightPlans: Record<string, FlightPlan>;
   restrictedZones: RestrictedZone[];
+  vertiports: Khoi1Vertiport[];
   khoi1SafetyConfig: Khoi1SafetyConfig | null;
   khoi1DronesBySerial: Record<string, Khoi1DroneInfo>;
   khoi1CrewById: Record<string, Khoi1CrewInfo>;
@@ -69,16 +73,18 @@ interface MonitoringStoreState {
 
   // Filter & Search
   searchQuery: string;
-  statusFilter: 'ALL' | 'FLYING' | 'ALERT' | 'STALE';
+  statusFilter: 'ALL' | 'FLYING' | 'CONFLICT' | 'ALERT' | 'STALE';
 
   // Map & 3D Engine Controls
   renderEngine: 'THREE_3D' | 'CESIUM_MAP';
   showZones: boolean;
+  showVertiports: boolean;
   showPlans: boolean;
   showPlannedGhosts: boolean;
   showTrails: boolean;
   showPredictions: boolean;
   show3DCity: boolean;
+  showSampleKhoi2Uavs: boolean;
   mapStyle: 'DARK' | 'SATELLITE' | 'STREET';
   cameraTarget: CameraTarget | null;
 
@@ -95,6 +101,7 @@ interface MonitoringStoreState {
   // UI Panels
   leftPanelOpen: boolean;
   rightPanelOpen: boolean;
+  rightPanelTab: 'TELEMETRY' | 'PROFILE' | 'PROVENANCE' | 'ALERTS';
   settingsModalOpen: boolean;
   importJsonModalOpen: boolean;
   telemetryProtocol: 'AUTO_DETECT' | 'INTERNAL_V1' | 'PHUOC_SIMULATOR';
@@ -117,10 +124,11 @@ interface MonitoringStoreState {
   selectPlan: (planId: string | null) => void;
   focusUav: (id: string) => void;
   setSearchQuery: (query: string) => void;
-  setStatusFilter: (filter: 'ALL' | 'FLYING' | 'ALERT' | 'STALE') => void;
+  setStatusFilter: (filter: 'ALL' | 'FLYING' | 'CONFLICT' | 'ALERT' | 'STALE') => void;
   acknowledgeAlert: (alertId: string) => void;
   clearAlerts: () => void;
-  toggleLayer: (layer: 'zones' | 'plans' | 'trails' | 'city3d' | 'predictions' | 'ghosts') => void;
+  toggleLayer: (layer: 'zones' | 'vertiports' | 'plans' | 'trails' | 'city3d' | 'predictions' | 'ghosts') => void;
+  setShowSampleKhoi2Uavs: (show: boolean) => void;
   setInspectTimeUtc: (iso: string | null) => void;
   setInspectPlaying: (playing: boolean) => void;
   setSampleIntervalSec: (seconds: number) => void;
@@ -129,6 +137,7 @@ interface MonitoringStoreState {
   setMapStyle: (style: 'DARK' | 'SATELLITE' | 'STREET') => void;
   setLeftPanelOpen: (open: boolean) => void;
   setRightPanelOpen: (open: boolean) => void;
+  setRightPanelTab: (tab: 'TELEMETRY' | 'PROFILE' | 'PROVENANCE' | 'ALERTS') => void;
   setSettingsModalOpen: (open: boolean) => void;
   setImportJsonModalOpen: (open: boolean) => void;
   resetCameraToDaNang: () => void;
@@ -168,6 +177,13 @@ function doesPlanMatchUav(plan: FlightPlan, uavId: string, callsign?: string): b
   );
 }
 
+function isBuiltInSampleUav(uavId: string, flightPlanId?: string): boolean {
+  return (
+    (uavId === 'uav-1' || uavId === 'uav-2') &&
+    (!flightPlanId || flightPlanId.startsWith('FP-DANANG-UAV'))
+  );
+}
+
 // Initial flight plans map
 const initialPlansMap: Record<string, FlightPlan> = {};
 MOCK_FLIGHT_PLANS.forEach((p) => {
@@ -188,6 +204,7 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
   selectedPlanId: null,
   flightPlans: initialPlansMap,
   restrictedZones: DANANG_RESTRICTED_ZONES,
+  vertiports: DEFAULT_DANANG_VERTIPORTS,
   khoi1SafetyConfig: null,
   khoi1DronesBySerial: {},
   khoi1CrewById: {},
@@ -213,11 +230,13 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
   statusFilter: 'ALL',
 
   showZones: true,
+  showVertiports: true,
   showPlans: true,
   showPlannedGhosts: true,
   showTrails: true,
   showPredictions: true,
   show3DCity: true,
+  showSampleKhoi2Uavs: false,
   renderEngine: 'THREE_3D',
   mapStyle: 'DARK',
   cameraTarget: null,
@@ -232,6 +251,7 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
   leftPanelOpen: true,
   rightPanelOpen: true,
+  rightPanelTab: 'TELEMETRY',
   settingsModalOpen: false,
   importJsonModalOpen: false,
   telemetryProtocol: 'AUTO_DETECT',
@@ -291,6 +311,7 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
   setLeftPanelOpen: (open: boolean) => set({ leftPanelOpen: open }),
   setRightPanelOpen: (open: boolean) => set({ rightPanelOpen: open }),
+  setRightPanelTab: (tab: 'TELEMETRY' | 'PROFILE' | 'PROVENANCE' | 'ALERTS') => set({ rightPanelTab: tab }),
   setSettingsModalOpen: (open: boolean) => set({ settingsModalOpen: open }),
   setImportJsonModalOpen: (open: boolean) => set({ importJsonModalOpen: open }),
 
@@ -358,7 +379,7 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
   },
 
   setSearchQuery: (query: string) => set({ searchQuery: query }),
-  setStatusFilter: (filter: 'ALL' | 'FLYING' | 'ALERT' | 'STALE') => set({ statusFilter: filter }),
+  setStatusFilter: (filter: 'ALL' | 'FLYING' | 'CONFLICT' | 'ALERT' | 'STALE') => set({ statusFilter: filter }),
 
   acknowledgeAlert: (alertId: string) => {
     set((state) => ({
@@ -368,13 +389,28 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
   clearAlerts: () => set({ alerts: [] }),
 
-  toggleLayer: (layer: 'zones' | 'plans' | 'trails' | 'city3d' | 'predictions' | 'ghosts') => {
+  toggleLayer: (layer: 'zones' | 'vertiports' | 'plans' | 'trails' | 'city3d' | 'predictions' | 'ghosts') => {
     if (layer === 'zones') set((s) => ({ showZones: !s.showZones }));
+    if (layer === 'vertiports') set((s) => ({ showVertiports: !s.showVertiports }));
     if (layer === 'plans') set((s) => ({ showPlans: !s.showPlans }));
     if (layer === 'ghosts') set((s) => ({ showPlannedGhosts: !s.showPlannedGhosts }));
     if (layer === 'trails') set((s) => ({ showTrails: !s.showTrails }));
     if (layer === 'city3d') set((s) => ({ show3DCity: !s.show3DCity }));
     if (layer === 'predictions') set((s) => ({ showPredictions: !s.showPredictions }));
+  },
+
+  setShowSampleKhoi2Uavs: (show: boolean) => {
+    set((s) => {
+      if (show) return { showSampleKhoi2Uavs: true };
+      const cleaned: Record<string, ObservedUAVState> = {};
+      for (const [id, uav] of Object.entries(s.uavStates)) {
+        if (!isBuiltInSampleUav(id, uav.flight_plan_id)) {
+          cleaned[id] = uav;
+        }
+      }
+      const nextSelected = s.selectedUavId && cleaned[s.selectedUavId] ? s.selectedUavId : null;
+      return { showSampleKhoi2Uavs: false, uavStates: cleaned, selectedUavId: nextSelected };
+    });
   },
 
   setInspectTimeUtc: (iso: string | null) =>
@@ -652,6 +688,10 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
               if (s.mode !== 'LIVE') return {};
               const merged = { ...s.flightPlans };
               for (const plan of plans) {
+                if (plan.status === 'COMPLETED' || plan.status === 'CANCELLED') {
+                  delete merged[plan.plan_id];
+                  continue;
+                }
                 const existing = merged[plan.plan_id];
                 merged[plan.plan_id] = existing
                   ? {
@@ -678,6 +718,11 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
             set((s) => (s.mode === 'LIVE' ? { restrictedZones: k1Zones } : {}));
           });
 
+          void fetchKhoi1Vertiports(outboundUrl).then((k1Vertiports) => {
+            if (k1Vertiports.length === 0) return;
+            set((s) => (s.mode === 'LIVE' ? { vertiports: k1Vertiports } : {}));
+          });
+
           void fetchKhoi1SafetyConfigs(outboundUrl).then((configs) => {
             if (configs.length === 0) return;
             set((s) => (s.mode === 'LIVE' ? { khoi1SafetyConfig: configs[0] } : {}));
@@ -688,7 +733,19 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
             for (const d of dronesList) {
               bySerial[d.serialNumber] = d;
             }
-            set((s) => (s.mode === 'LIVE' ? { khoi1DronesBySerial: bySerial } : {}));
+            set((s) => {
+              if (s.mode !== 'LIVE') return {};
+              const cleaned: Record<string, ObservedUAVState> = {};
+              for (const [id, uav] of Object.entries(s.uavStates)) {
+                const meta = bySerial[id] || (uav.callsign ? bySerial[uav.callsign] : undefined);
+                if (meta && (meta.registrationStatus === 'REVOKED' || meta.registrationStatus === 'REJECTED')) {
+                  continue;
+                }
+                cleaned[id] = uav;
+              }
+              const nextSelected = s.selectedUavId && cleaned[s.selectedUavId] ? s.selectedUavId : null;
+              return { khoi1DronesBySerial: bySerial, uavStates: cleaned, selectedUavId: nextSelected };
+            });
           });
 
           void fetchKhoi1Crew(outboundUrl).then((crewList) => {
@@ -732,6 +789,28 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
       const validMsg = validation.sanitized;
       const state = get();
+
+      // In LIVE monitoring (outside unit tests), hide REVOKED/REJECTED drones and built-in K2 sample drones by default
+      if (state.mode === 'LIVE' && import.meta.env.MODE !== 'test') {
+        const meta =
+          state.khoi1DronesBySerial[validMsg.uav_id] ||
+          (validMsg.callsign ? state.khoi1DronesBySerial[validMsg.callsign] : undefined);
+        if (meta && (meta.registrationStatus === 'REVOKED' || meta.registrationStatus === 'REJECTED')) {
+          if (state.uavStates[validMsg.uav_id]) {
+            const rest = { ...state.uavStates };
+            delete rest[validMsg.uav_id];
+            set({
+              uavStates: rest,
+              selectedUavId: state.selectedUavId === validMsg.uav_id ? null : state.selectedUavId,
+            });
+          }
+          return;
+        }
+        if (!state.showSampleKhoi2Uavs && isBuiltInSampleUav(validMsg.uav_id, validMsg.flight_plan_id)) {
+          return;
+        }
+      }
+
       const existing = state.uavStates[validMsg.uav_id];
       const findPlanForUav = (flightPlanId: string | undefined, uavId: string, callsign?: string) => {
         if (flightPlanId && state.flightPlans[flightPlanId]) {

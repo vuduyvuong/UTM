@@ -243,4 +243,50 @@ describe('TelemetrySynchronizer (Part 2 Simulation Output vs Part 4 Observed Sta
     expect(step3.state.trail).toHaveLength(1);
     expect(step3.state.trail[0].latitude).toBe(16.0675);
   });
+
+  it('không tích tụ điểm nhiễu GPS vào trail khi UAV đứng yên trên sân đáp (IDLE/PREFLIGHT)', () => {
+    const t0 = new Date('2026-10-18T10:00:00.000Z');
+    const pad1 = synchronizer.processTelemetry(
+      {
+        ...part2OutputSample1,
+        sequence: 200,
+        status: 'IDLE',
+        position: { latitude: 16.066522, longitude: 108.222215, altitude_m: 114.3, altitude_reference: 'AGL' },
+      },
+      undefined,
+      testPlan,
+      t0
+    );
+    expect(pad1.state.trail).toHaveLength(1);
+
+    // 0.3m GPS jitter while still IDLE on rooftop pad
+    const pad2 = synchronizer.processTelemetry(
+      {
+        ...part2OutputSample1,
+        sequence: 201,
+        status: 'IDLE',
+        timestamp: '2026-10-18T10:00:01.000Z',
+        position: { latitude: 16.066524, longitude: 108.222217, altitude_m: 114.3, altitude_reference: 'AGL' },
+      },
+      pad1.state,
+      testPlan,
+      new Date('2026-10-18T10:00:01.000Z')
+    );
+    expect(pad2.state.trail).toHaveLength(1);
+
+    // Starts moving (>1.5m) on takeoff -> trail records cleanly
+    const pad3 = synchronizer.processTelemetry(
+      {
+        ...part2OutputSample1,
+        sequence: 202,
+        status: 'FLYING',
+        timestamp: '2026-10-18T10:00:02.000Z',
+        position: { latitude: 16.0666, longitude: 108.2223, altitude_m: 120.0, altitude_reference: 'AGL' },
+      },
+      pad2.state,
+      testPlan,
+      new Date('2026-10-18T10:00:02.000Z')
+    );
+    expect(pad3.state.trail).toHaveLength(2);
+  });
 });

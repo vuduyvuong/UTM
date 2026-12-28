@@ -6,6 +6,7 @@ import { haversineDistanceMeters } from '../src/utils/coordinates';
 import {
   DANANG_20KM2_BOUNDS,
   DaNangAddressDataset,
+  detectDaNangWaterBody,
   isWithinDaNang20km2,
   normalizeVietnamese,
   reverseGeocodeLocal,
@@ -67,5 +68,27 @@ describe('Da Nang 20 km² Real OSM Address Service', () => {
     expect(rev.source).toBe('OSM_LOCAL');
     expect(rev.title.length).toBeGreaterThan(2);
     expect(normalizeVietnamese(rev.title + ' ' + rev.subtitle)).toMatch(/cau rong|bach dang|tran hung dao|da nang/);
+  });
+
+  it('classifies open Han River water accurately instead of snapping to shore shops, while preserving bridges', () => {
+    const jsonPath = resolve(process.cwd(), 'public/models/danang_map/addresses.json');
+    const dataset = JSON.parse(readFileSync(jsonPath, 'utf-8')) as DaNangAddressDataset;
+
+    // Middle of Han River (exact user screenshot click coordinate)
+    const riverWater = detectDaNangWaterBody(16.06468, 108.22696);
+    expect(riverWater?.name).toBe('Mặt nước Sông Hàn');
+
+    const revWater = reverseGeocodeLocal(dataset, 16.06468, 108.22696);
+    expect(revWater.category).toBe('water');
+    expect(revWater.title).toBe('Mặt nước Sông Hàn');
+
+    // Dragon Bridge deck must NOT be classified as water
+    expect(detectDaNangWaterBody(16.0611, 108.2275)).toBeNull();
+    const revBridge = reverseGeocodeLocal(dataset, 16.0611, 108.2275);
+    expect(revBridge.category).not.toBe('water');
+
+    // Shoreline streets Bạch Đằng & Trần Hưng Đạo must NOT be classified as water
+    expect(detectDaNangWaterBody(16.0647, 108.2247)).toBeNull();
+    expect(detectDaNangWaterBody(16.0647, 108.2297)).toBeNull();
   });
 });

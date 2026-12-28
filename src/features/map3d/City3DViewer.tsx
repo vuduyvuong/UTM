@@ -6,30 +6,38 @@ import { useTacticalStore } from '../../stores/useTacticalStore';
 import {
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Compass,
   Copy,
   Crosshair,
   Eye,
+  GripVertical,
   Layers,
   MapPin,
   Moon,
   Navigation,
   Search,
+  ShieldAlert,
   Sun,
+  Users,
   X,
 } from 'lucide-react';
 import {
   ArticulatedUavHandle,
   buildArticulatedUav,
   buildDaNangCityEnvironment,
+  buildRooftopVertiport3D,
   createAddressPillSprite,
   createOrUpdateLabelSprite,
   threeToWgs84,
+  Vertiport3DHandle,
   wgs84ToThree,
 } from './threeBuilders';
 import { DaNangLodMapStreamer, LodMapStats, MapVisualTheme } from './lodMapStreamer';
 import { clampCameraAndTarget } from './cameraConstraints';
+import { useDraggableOffset } from '../../hooks/useDraggableOffset';
 import {
   CATEGORY_META,
   DaNangAddressDataset,
@@ -70,6 +78,7 @@ interface UavRuntimeEntry {
 
 function getStatusHex(uav: ObservedUAVState, isConflicting: boolean): string {
   if (isConflicting) return '#ef4444';
+  if (uav.flight_mode?.toUpperCase().includes('OFFBOARD')) return '#f59e0b';
   if (uav.plan_deviation && !uav.plan_deviation.within_corridor) return '#f97316';
   if (uav.data_quality.freshness === 'STALE' || uav.data_quality.freshness === 'LOST') return '#ef4444';
   if (uav.data_quality.freshness === 'DEGRADED') return '#eab308';
@@ -135,7 +144,11 @@ export const City3DViewer: React.FC = () => {
 
   const [hudExpanded, setHudExpanded] = useState(true);
   const [controlsOpen, setControlsOpen] = useState(true);
-  const [followSelected, setFollowSelected] = useState(false);
+  const [controlTab, setControlTab] = useState<'VIEW' | 'LAYERS'>('VIEW');
+  const [vertiportsMenuOpen, setVertiportsMenuOpen] = useState(false);
+  const hudDrag = useDraggableOffset();
+  const controlsDrag = useDraggableOffset();
+  const [cameraMode, setCameraMode] = useState<'FREE' | 'FOLLOW_ONE' | 'FOLLOW_ALL' | 'FOLLOW_CONFLICTS'>('FREE');
   const [uavScaleMode, setUavScaleMode] = useState<'ADAPTIVE_REAL' | 'HERO'>('ADAPTIVE_REAL');
   const [mapTheme, setMapTheme] = useState<MapVisualTheme>('DAYLIGHT');
   const [lodStats, setLodStats] = useState<LodMapStats | null>(null);
@@ -148,13 +161,7 @@ export const City3DViewer: React.FC = () => {
   const [pickedAddress, setPickedAddress] = useState<
     (ResolvedAddressResult & { elevationM: number }) | null
   >(null);
-  const [routePointA, setRoutePointA] = useState<
-    (ResolvedAddressResult & { elevationM: number }) | null
-  >(null);
-  const [routePointB, setRoutePointB] = useState<
-    (ResolvedAddressResult & { elevationM: number }) | null
-  >(null);
-  const [copiedTag, setCopiedTag] = useState<'single' | 'route' | null>(null);
+  const [copiedTag, setCopiedTag] = useState<'single' | null>(null);
 
   const {
     mode,
@@ -164,12 +171,15 @@ export const City3DViewer: React.FC = () => {
     selectedPlanId,
     flightPlans,
     restrictedZones,
+    vertiports,
     showZones,
+    showVertiports,
     showPlans,
     showPlannedGhosts,
     showTrails,
     showPredictions,
     show3DCity,
+    showSampleKhoi2Uavs,
     leftPanelOpen,
     inspectTimeUtc,
     sampleIntervalSec,
@@ -183,7 +193,9 @@ export const City3DViewer: React.FC = () => {
   const { conflicts, previewedOption, tacticalPanelOpen } = useTacticalStore();
 
   // Live refs accessible inside rAF without re-initializing WebGL
-  const followRef = useRef(followSelected);
+  const cameraModeRef = useRef<'FREE' | 'FOLLOW_ONE' | 'FOLLOW_ALL' | 'FOLLOW_CONFLICTS'>(cameraMode);
+  const conflictingIdsRef = useRef<Set<string>>(new Set());
+  const vertiportsRef = useRef(vertiports);
   const uavScaleModeRef = useRef<'ADAPTIVE_REAL' | 'HERO'>(uavScaleMode);
   const selectedIdRef = useRef(selectedUavId);
   const uavStatesRef = useRef(uavStates);
@@ -192,15 +204,34 @@ export const City3DViewer: React.FC = () => {
   const addressDatasetRef = useRef<DaNangAddressDataset | null>(null);
   const pickRequestIdRef = useRef(0);
   const searchContainerRef = useRef<HTMLDivElement>(null);
+  const cameraTransitionRef = useRef<{
+    active: boolean;
+    targetPos: THREE.Vector3;
+    targetLookAt: THREE.Vector3;
+  }>({
+    active: false,
+    targetPos: new THREE.Vector3(),
+    targetLookAt: new THREE.Vector3(),
+  });
 
   useEffect(() => {
-    followRef.current = followSelected;
+    cameraModeRef.current = cameraMode;
     uavScaleModeRef.current = uavScaleMode;
     selectedIdRef.current = selectedUavId;
     uavStatesRef.current = uavStates;
+    vertiportsRef.current = vertiports;
     showAddressLabelsRef.current = showAddressLabels;
     addressDatasetRef.current = addressDataset;
-  }, [followSelected, uavScaleMode, selectedUavId, uavStates, showAddressLabels, addressDataset]);
+  }, [cameraMode, uavScaleMode, selectedUavId, uavStates, vertiports, showAddressLabels, addressDataset]);
+
+  useEffect(() => {
+    const ids = new Set<string>();
+    conflicts.forEach((c) => {
+      ids.add(c.uav_a_id);
+      ids.add(c.uav_b_id);
+    });
+    conflictingIdsRef.current = ids;
+  }, [conflicts]);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -211,6 +242,8 @@ export const City3DViewer: React.FC = () => {
   const controlsRef = useRef<OrbitControls | null>(null);
   const cityGroupRef = useRef<THREE.Group | null>(null);
   const zonesGroupRef = useRef<THREE.Group | null>(null);
+  const vertiportsGroupRef = useRef<THREE.Group | null>(null);
+  const vertiportHandlesRef = useRef<Vertiport3DHandle[]>([]);
   const plansGroupRef = useRef<THREE.Group | null>(null);
   const plannedGhostsGroupRef = useRef<THREE.Group | null>(null);
   const tacticalGroupRef = useRef<THREE.Group | null>(null);
@@ -220,19 +253,41 @@ export const City3DViewer: React.FC = () => {
   const addressSpritesRef = useRef<
     Array<{ sprite: THREE.Sprite; entry: DaNangPlaceEntry; worldPos: THREE.Vector3 }>
   >([]);
+  const cpaSpritesRef = useRef<Array<{ sprite: THREE.Sprite; basePos: THREE.Vector3 }>>([]);
+  const pickedWorldPosRef = useRef<THREE.Vector3 | null>(null);
   const uavMapRef = useRef<Map<string, UavRuntimeEntry>>(new Map());
 
   const flyCameraPreset = (pos: THREE.Vector3, target: THREE.Vector3) => {
-    const cam = cameraRef.current;
-    const ctrl = controlsRef.current;
-    if (!cam || !ctrl) return;
-    setFollowSelected(false);
-    cam.position.copy(pos);
-    ctrl.target.copy(target);
-    const getGroundY = (x: number, z: number) =>
-      lodStreamerRef.current?.getGroundElevationAt(x, z) ?? 0;
-    clampCameraAndTarget(cam.position, ctrl.target, getGroundY);
-    ctrl.update();
+    if (!cameraRef.current || !controlsRef.current) return;
+    setCameraMode('FREE');
+    cameraTransitionRef.current = {
+      active: true,
+      targetPos: pos.clone(),
+      targetLookAt: target.clone(),
+    };
+  };
+
+  const focusVertiportByCode = (code: string) => {
+    const vp = vertiportsRef.current.find((v) => v.code === code);
+    if (!vp) return;
+    const p = wgs84ToThree(vp.latitude, vp.longitude, 0);
+    const groundY = lodStreamerRef.current?.getGroundElevationAt(p.x, p.z) ?? 0;
+    const deckY = Math.max(vp.elevationM, groundY);
+    const span = Math.max(vp.widthM, vp.lengthM);
+    const dist = Math.min(180, Math.max(55, span * 2.8));
+    flyCameraPreset(
+      new THREE.Vector3(p.x - dist * 0.72, deckY + dist * 0.68, p.z + dist * 0.82),
+      new THREE.Vector3(p.x, deckY + 2, p.z)
+    );
+    pickRequestIdRef.current++;
+    setPickedAddress({
+      title: `${vp.code} — ${vp.name}`,
+      subtitle: `${vp.padType === 'GROUND_FIXED_WING' ? 'Đường băng cánh bằng' : 'Bãi đáp nóc nhà'} • ${vp.widthM}×${vp.lengthM}m • Sức chứa ${vp.capacity} UAV${vp.address ? ` • ${vp.address}` : ''}`,
+      lat: vp.latitude,
+      lon: vp.longitude,
+      elevationM: Math.round(deckY),
+      source: 'OSM_LOCAL',
+    });
   };
 
   const applySceneTheme = (theme: MapVisualTheme) => {
@@ -388,6 +443,7 @@ export const City3DViewer: React.FC = () => {
     applySceneTheme(mapThemeRef.current);
 
     const zonesGroup = new THREE.Group();
+    const vertiportsGroup = new THREE.Group();
     const plansGroup = new THREE.Group();
     const plannedGhostsGroup = new THREE.Group();
     const tacticalGroup = new THREE.Group();
@@ -396,6 +452,7 @@ export const City3DViewer: React.FC = () => {
     const pickedPinGroup = new THREE.Group();
     scene.add(
       zonesGroup,
+      vertiportsGroup,
       plansGroup,
       plannedGhostsGroup,
       tacticalGroup,
@@ -404,6 +461,7 @@ export const City3DViewer: React.FC = () => {
       pickedPinGroup
     );
     zonesGroupRef.current = zonesGroup;
+    vertiportsGroupRef.current = vertiportsGroup;
     plansGroupRef.current = plansGroup;
     plannedGhostsGroupRef.current = plannedGhostsGroup;
     tacticalGroupRef.current = tacticalGroup;
@@ -429,10 +487,14 @@ export const City3DViewer: React.FC = () => {
 
     const onPointerDown = (ev: PointerEvent) => {
       pointerDownPos = { x: ev.clientX, y: ev.clientY };
-      // Right-click or middle-click manual pan disengages UAV follow cleanly
-      if ((ev.button === 2 || ev.button === 1) && followRef.current) {
-        setFollowSelected(false);
+      // Any manual drag/pan cancels automated camera transition; right/middle pan releases follow mode
+      cameraTransitionRef.current.active = false;
+      if ((ev.button === 2 || ev.button === 1) && cameraModeRef.current !== 'FREE') {
+        setCameraMode('FREE');
       }
+    };
+    const onWheel = () => {
+      cameraTransitionRef.current.active = false;
     };
     const onPointerUp = (ev: PointerEvent) => {
       if (ev.button !== 0) return;
@@ -451,6 +513,18 @@ export const City3DViewer: React.FC = () => {
         if (typeof uavId === 'string') {
           selectUav(uavId);
           return;
+        }
+      }
+
+      // Click picking on 3D Vertiport pads / labels
+      if (vertiportsGroup.visible && vertiportsGroup.children.length > 0) {
+        const vpHits = raycaster.intersectObjects(vertiportsGroup.children, true);
+        for (const hit of vpHits) {
+          const vpCode = hit.object.userData?.vertiportCode;
+          if (typeof vpCode === 'string') {
+            focusVertiportByCode(vpCode);
+            return;
+          }
         }
       }
 
@@ -489,6 +563,8 @@ export const City3DViewer: React.FC = () => {
       setPickedAddress({ ...localRes, elevationM: elevM });
       setSearchOpen(false);
 
+      if (localRes.category === 'water') return;
+
       void reverseGeocodeOnline(wgs.latitude, wgs.longitude).then((liveRes) => {
         if (!liveRes || pickRequestIdRef.current !== reqId) return;
         setPickedAddress({ ...liveRes, elevationM: elevM });
@@ -496,6 +572,7 @@ export const City3DViewer: React.FC = () => {
     };
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
 
     // Smooth 60fps Animation Loop
     let rafId = 0;
@@ -503,6 +580,9 @@ export const City3DViewer: React.FC = () => {
     let lastLabelUpdateMs = 0;
     const prevFollowPos = new THREE.Vector3();
     const tmpFollowDelta = new THREE.Vector3();
+    const tmpCentroid = new THREE.Vector3();
+    const tmpViewDir = new THREE.Vector3();
+    const tmpDesiredCam = new THREE.Vector3();
     let hasPrevFollow = false;
 
     const animate = (now: number) => {
@@ -553,8 +633,51 @@ export const City3DViewer: React.FC = () => {
         entry.labelSprite.scale.set(labelScale, labelScale * 0.28, 1);
       });
 
-      // Optional Follow-Selected-UAV camera tracking
-      if (followRef.current) {
+      // Gentle LED pulse + distance-adaptive pill labels for approved Vertiport pads
+      const vpBeaconIntensity = 0.55 + 0.45 * pulse;
+      for (const vpHandle of vertiportHandlesRef.current) {
+        for (const bMat of vpHandle.beacons) {
+          bMat.opacity = vpBeaconIntensity;
+          bMat.transparent = true;
+        }
+        const vpCamDist = camera.position.distanceTo(vpHandle.worldPos);
+        const showVpLabel = vpCamDist < 4800;
+        vpHandle.labelSprite.visible = showVpLabel;
+        if (showVpLabel) {
+          const aspect = (vpHandle.labelSprite.userData?.aspect as number) || 3;
+          const h = Math.min(28, Math.max(6.5, vpCamDist * 0.017));
+          vpHandle.labelSprite.scale.set(h * aspect, h, 1);
+        }
+      }
+
+      // Dynamically lift & scale CPA warning sprites strictly above UAV badges
+      for (const item of cpaSpritesRef.current) {
+        const camDist = camera.position.distanceTo(item.basePos);
+        const liftY = Math.max(48, Math.min(130, camDist * 0.095));
+        item.sprite.position.set(item.basePos.x, item.basePos.y + liftY, item.basePos.z);
+        const cpaScale = Math.min(130, Math.max(18, camDist * 0.088));
+        item.sprite.scale.set(cpaScale, cpaScale * 0.28, 1);
+      }
+
+      // Smooth preset fly-to transition (cancels automatically on arrival or user drag)
+      const trans = cameraTransitionRef.current;
+      if (trans.active) {
+        const ease = 1 - Math.exp(-dt * 5.2);
+        camera.position.lerp(trans.targetPos, ease);
+        controls.target.lerp(trans.targetLookAt, ease);
+        if (
+          camera.position.distanceTo(trans.targetPos) < 1.5 &&
+          controls.target.distanceTo(trans.targetLookAt) < 1.0
+        ) {
+          camera.position.copy(trans.targetPos);
+          controls.target.copy(trans.targetLookAt);
+          trans.active = false;
+        }
+      }
+
+      // Multi-mode smooth camera tracking: FREE | FOLLOW_ONE | FOLLOW_ALL | FOLLOW_CONFLICTS
+      const curMode = cameraModeRef.current;
+      if (!trans.active && curMode === 'FOLLOW_ONE') {
         const targetId = selectedIdRef.current || Object.keys(uavStatesRef.current)[0];
         const entry = targetId ? uavMapRef.current.get(targetId) : undefined;
         if (entry) {
@@ -564,9 +687,44 @@ export const City3DViewer: React.FC = () => {
           } else {
             tmpFollowDelta.copy(entry.visualPos).sub(prevFollowPos);
             camera.position.add(tmpFollowDelta);
-            controls.target.lerp(entry.visualPos, 1 - Math.exp(-dt * 8));
+            controls.target.lerp(entry.visualPos, 1 - Math.exp(-dt * 6.5));
             prevFollowPos.copy(entry.visualPos);
           }
+        }
+      } else if (!trans.active && (curMode === 'FOLLOW_ALL' || curMode === 'FOLLOW_CONFLICTS')) {
+        hasPrevFollow = false;
+        const targets: THREE.Vector3[] = [];
+        const cIds = conflictingIdsRef.current;
+        uavMapRef.current.forEach((entry, id) => {
+          if (curMode === 'FOLLOW_ALL' || cIds.has(id)) {
+            targets.push(entry.visualPos);
+          }
+        });
+        if (targets.length === 0 && curMode === 'FOLLOW_CONFLICTS') {
+          uavMapRef.current.forEach((entry) => targets.push(entry.visualPos));
+        }
+        if (targets.length > 0) {
+          tmpCentroid.set(0, 0, 0);
+          for (const p of targets) tmpCentroid.add(p);
+          tmpCentroid.divideScalar(targets.length);
+
+          let maxR = 0;
+          for (const p of targets) {
+            maxR = Math.max(maxR, tmpCentroid.distanceTo(p));
+          }
+          const desiredDist = Math.min(4200, Math.max(320, maxR * 2.4 + 260));
+          tmpViewDir.copy(camera.position).sub(controls.target);
+          if (tmpViewDir.lengthSq() < 1e-3) tmpViewDir.set(-0.6, 0.55, 0.7);
+          tmpViewDir.normalize();
+          if (tmpViewDir.y < 0.28) {
+            tmpViewDir.y = 0.36;
+            tmpViewDir.normalize();
+          }
+          tmpDesiredCam.copy(tmpCentroid).addScaledVector(tmpViewDir, desiredDist);
+
+          const smooth = 1 - Math.exp(-dt * 3.0);
+          controls.target.lerp(tmpCentroid, smooth);
+          camera.position.lerp(tmpDesiredCam, smooth);
         }
       } else {
         hasPrevFollow = false;
@@ -590,11 +748,15 @@ export const City3DViewer: React.FC = () => {
           if (showAddressLabelsRef.current && addressSpritesRef.current.length > 0) {
             const camDist = camera.position.distanceTo(controls.target);
             const items = addressSpritesRef.current;
+            const picked = pickedWorldPosRef.current;
+            const isNearPicked = (pos: THREE.Vector3) =>
+              picked !== null && Math.hypot(pos.x - picked.x, pos.z - picked.z) < 60;
 
             if (camDist > 2600) {
               const iconic = items
                 .filter(
                   (it) =>
+                    !isNearPicked(it.worldPos) &&
                     it.entry.tier === 1 &&
                     (it.entry.category === 'bridge' ||
                       it.entry.category === 'park' ||
@@ -622,7 +784,7 @@ export const City3DViewer: React.FC = () => {
             } else if (camDist > 900) {
               for (const it of items) {
                 const distCam = camera.position.distanceTo(it.worldPos);
-                if (it.entry.tier === 1 && distCam <= 2600) {
+                if (!isNearPicked(it.worldPos) && it.entry.tier === 1 && distCam <= 2600) {
                   it.sprite.visible = true;
                   const h = Math.min(30, Math.max(8, distCam * 0.016));
                   const aspect = (it.sprite.userData?.aspect as number) || 3;
@@ -633,7 +795,7 @@ export const City3DViewer: React.FC = () => {
               }
             } else {
               const candidates = items
-                .filter((it) => it.worldPos.distanceTo(controls.target) <= 850)
+                .filter((it) => !isNearPicked(it.worldPos) && it.worldPos.distanceTo(controls.target) <= 850)
                 .map((it) => ({
                   it,
                   score: it.worldPos.distanceTo(controls.target) + (it.entry.tier === 1 ? -260 : 0),
@@ -670,6 +832,7 @@ export const City3DViewer: React.FC = () => {
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('wheel', onWheel);
       controls.dispose();
       lodStreamer.dispose();
       lodStreamerRef.current = null;
@@ -691,7 +854,11 @@ export const City3DViewer: React.FC = () => {
         }
       });
       addressSpritesRef.current = [];
+      cpaSpritesRef.current = [];
+      pickedWorldPosRef.current = null;
+      vertiportHandlesRef.current = [];
       addressLabelsGroupRef.current = null;
+      vertiportsGroupRef.current = null;
       pickedPinGroupRef.current = null;
 
       renderer.dispose();
@@ -721,24 +888,51 @@ export const City3DViewer: React.FC = () => {
     }
   }, [show3DCity]);
 
-  // 3. Respond to store cameraTarget (focusUav / resetCamera / focusDaNang3DView)
+  // 3. Respond smoothly to store cameraTarget (focusUav / resetCamera / focusDaNang3DView)
   useEffect(() => {
     if (!cameraTarget || !cameraRef.current || !controlsRef.current) return;
     const targetWorld = wgs84ToThree(cameraTarget.latitude, cameraTarget.longitude, 0);
     const camHeight = cameraTarget.altitude_m > 3000 ? 1850 : Math.min(480, Math.max(150, cameraTarget.altitude_m * 0.95));
     const offsetDist = cameraTarget.altitude_m > 3000 ? 2200 : 280;
 
-    cameraRef.current.position.set(
+    const getGroundY = (x: number, z: number) =>
+      lodStreamerRef.current?.getGroundElevationAt(x, z) ?? 0;
+    const nextPos = new THREE.Vector3(
       targetWorld.x - offsetDist * 0.75,
       camHeight,
       targetWorld.z + offsetDist * 0.9
     );
-    controlsRef.current.target.set(targetWorld.x, Math.min(80, camHeight * 0.2), targetWorld.z);
+    const nextTarget = new THREE.Vector3(targetWorld.x, Math.min(80, camHeight * 0.2), targetWorld.z);
+    clampCameraAndTarget(nextPos, nextTarget, getGroundY);
+    cameraTransitionRef.current = {
+      active: true,
+      targetPos: nextPos,
+      targetLookAt: nextTarget,
+    };
+  }, [cameraTarget]);
+
+  // 4b. Render Approved 3D Rooftop / Runway Vertiports synced from Khối 1 (:8080/api/vertiports/approved)
+  useEffect(() => {
+    const group = vertiportsGroupRef.current;
+    if (!group) return;
+
+    clearThreeGroup(group);
+    vertiportHandlesRef.current = [];
+    group.visible = showVertiports;
+    if (!showVertiports || vertiports.length === 0) return;
+
     const getGroundY = (x: number, z: number) =>
       lodStreamerRef.current?.getGroundElevationAt(x, z) ?? 0;
-    clampCameraAndTarget(cameraRef.current.position, controlsRef.current.target, getGroundY);
-    controlsRef.current.update();
-  }, [cameraTarget]);
+
+    const handles: Vertiport3DHandle[] = [];
+    for (const vp of vertiports) {
+      const p = wgs84ToThree(vp.latitude, vp.longitude, 0);
+      const handle = buildRooftopVertiport3D(vp, getGroundY(p.x, p.z));
+      group.add(handle.group, handle.labelSprite);
+      handles.push(handle);
+    }
+    vertiportHandlesRef.current = handles;
+  }, [vertiports, showVertiports, lodStats?.ready]);
 
   // 4. Render 3D Restricted Airspace Geofence Walls (NFZ)
   useEffect(() => {
@@ -991,9 +1185,13 @@ export const City3DViewer: React.FC = () => {
     });
 
     const conflictingIds = new Set<string>();
+    const nfzConflictIds = new Set<string>();
     conflicts.forEach((c) => {
       conflictingIds.add(c.uav_a_id);
       conflictingIds.add(c.uav_b_id);
+      if (c.conflict_type === 'UAV_NFZ') {
+        nfzConflictIds.add(c.uav_a_id);
+      }
     });
 
     const getGroundY = (x: number, z: number) =>
@@ -1009,11 +1207,21 @@ export const City3DViewer: React.FC = () => {
       );
       const targetYawRad = -((uav.velocity.heading_deg ?? 0) * Math.PI) / 180;
       const isConflicting = conflictingIds.has(uav.uav_id);
+      const isInNfz = nfzConflictIds.has(uav.uav_id);
       const accentHex = getStatusHex(uav, isConflicting);
       const isSelected = selectedUavId === uav.uav_id;
       const tier = getAltitudeTier(uav.position.altitude_m);
-      const labelTitle = isConflicting ? `⚠ ${uav.uav_id}` : uav.uav_id;
-      const labelSub = `${Math.round(uav.position.altitude_m)}m ${uav.position.altitude_reference} (${tier}) • ${Math.round(uav.velocity.ground_speed_mps)}m/s`;
+      const isEvading = Boolean(uav.flight_mode?.toUpperCase().includes('OFFBOARD'));
+      const isOnPad = uav.status === 'IDLE' || uav.status === 'PREFLIGHT';
+      const labelTitle = isInNfz
+        ? `⛔ ${uav.uav_id} (VÀO NFZ)`
+        : isConflicting
+        ? `⚠ ${uav.uav_id}`
+        : isEvading
+        ? `🛡 ${uav.uav_id}`
+        : uav.uav_id;
+      const modeTag = isEvading ? ' • NÉ K5' : isOnPad ? ' • SÂN ĐÁP' : '';
+      const labelSub = `${Math.round(uav.position.altitude_m)}m ${uav.position.altitude_reference} (${tier}) • ${Math.round(uav.velocity.ground_speed_mps)}m/s${modeTag}`;
       const cacheKey = `${labelTitle}|${labelSub}|${accentHex}|${isSelected}`;
 
       let entry = uavMapRef.current.get(uav.uav_id);
@@ -1157,10 +1365,13 @@ export const City3DViewer: React.FC = () => {
       if (group.children.length > 0) {
         clearThreeGroup(group);
       }
+      cpaSpritesRef.current = [];
       return;
     }
 
     clearThreeGroup(group);
+    cpaSpritesRef.current = [];
+    const drawnSpherePositions: THREE.Vector3[] = [];
 
     conflicts.forEach((c) => {
       const cpa = wgs84ToThree(
@@ -1169,48 +1380,52 @@ export const City3DViewer: React.FC = () => {
         c.uav_a_position_at_cpa.altitude_m
       );
 
-      // Inner red danger core + outer wireframe shockwave sphere
-      const core = new THREE.Mesh(
-        new THREE.SphereGeometry(18, 18, 18),
-        new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.42 })
-      );
-      core.position.copy(cpa);
-      group.add(core);
+      // Deduplicate stacked danger spheres that share the same center (within 15m)
+      if (drawnSpherePositions.every((p) => p.distanceTo(cpa) > 15)) {
+        drawnSpherePositions.push(cpa.clone());
 
-      const halo = new THREE.Mesh(
-        new THREE.SphereGeometry(28, 16, 12),
-        new THREE.MeshBasicMaterial({ color: '#f87171', wireframe: true, transparent: true, opacity: 0.72 })
-      );
-      halo.position.copy(cpa);
-      group.add(halo);
+        // Inner red danger core + outer wireframe shockwave sphere
+        const core = new THREE.Mesh(
+          new THREE.SphereGeometry(10, 16, 16),
+          new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.32 })
+        );
+        core.position.copy(cpa);
+        group.add(core);
 
-      // CPA vertical drop-line to river/ground
-      const cpaDropGeo = new THREE.BufferGeometry().setFromPoints([
-        cpa.clone(),
-        new THREE.Vector3(cpa.x, 1.5, cpa.z),
-      ]);
-      group.add(
-        new THREE.Line(
-          cpaDropGeo,
-          new THREE.LineBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.65 })
-        )
-      );
+        const halo = new THREE.Mesh(
+          new THREE.SphereGeometry(18, 14, 10),
+          new THREE.MeshBasicMaterial({ color: '#f87171', wireframe: true, transparent: true, opacity: 0.55 })
+        );
+        halo.position.copy(cpa);
+        group.add(halo);
 
-      // Floating CPA / NFZ warning sprite
-      const cpaBadge = createOrUpdateLabelSprite(
-        undefined,
-        c.conflict_type === 'UAV_NFZ'
-          ? `⛔ XÂM NHẬP NFZ (${c.time_to_cpa_seconds}s)`
-          : `⚠ CPA XUNG ĐỘT (${c.time_to_cpa_seconds}s)`,
-        c.conflict_type === 'UAV_NFZ'
-          ? `${c.uav_a_id} → ${c.zone_name || c.uav_b_id}`
-          : `Khoảng cách: ${c.cpa_horizontal_distance_m}m • ΔZ: ${c.cpa_vertical_distance_m}m`,
-        '#ef4444',
-        false
-      );
-      cpaBadge.position.set(cpa.x, cpa.y + 42, cpa.z);
-      cpaBadge.scale.set(145, 42, 1);
-      group.add(cpaBadge);
+        // CPA vertical drop-line to river/ground
+        const cpaDropGeo = new THREE.BufferGeometry().setFromPoints([
+          cpa.clone(),
+          new THREE.Vector3(cpa.x, 1.5, cpa.z),
+        ]);
+        group.add(
+          new THREE.Line(
+            cpaDropGeo,
+            new THREE.LineBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.65 })
+          )
+        );
+      }
+
+      // Floating compact CPA warning sprite only for UAV-UAV conflicts (dynamically lifted above UAV badges in animate())
+      if (c.conflict_type !== 'UAV_NFZ') {
+        const cpaBadge = createOrUpdateLabelSprite(
+          undefined,
+          `⚠ XĐ ${c.time_to_cpa_seconds}s • ${c.cpa_horizontal_distance_m}m`,
+          `ΔZ: ${c.cpa_vertical_distance_m}m`,
+          '#ef4444',
+          false
+        );
+        cpaBadge.position.set(cpa.x, cpa.y + 56, cpa.z);
+        cpaBadge.scale.set(90, 25, 1);
+        group.add(cpaBadge);
+        cpaSpritesRef.current.push({ sprite: cpaBadge, basePos: cpa.clone() });
+      }
 
       const uavA = uavStates[c.uav_a_id];
       const uavB = uavStates[c.uav_b_id];
@@ -1464,36 +1679,14 @@ export const City3DViewer: React.FC = () => {
       return new THREE.Vector3(p.x, topY, p.z);
     };
 
+    pickedWorldPosRef.current = pickedAddress
+      ? wgs84ToThree(pickedAddress.lat, pickedAddress.lon, 0)
+      : null;
+
     if (pickedAddress) {
       addPin(pickedAddress.lat, pickedAddress.lon, '#f43f5e', 56, pickedAddress.title);
     }
-
-    let posA: THREE.Vector3 | null = null;
-    let posB: THREE.Vector3 | null = null;
-    if (routePointA) {
-      posA = addPin(routePointA.lat, routePointA.lon, '#06b6d4', 72, `A: ${routePointA.title}`);
-    }
-    if (routePointB) {
-      posB = addPin(routePointB.lat, routePointB.lon, '#10b981', 72, `B: ${routePointB.title}`);
-    }
-
-    if (posA && posB) {
-      const mid = posA.clone().lerp(posB, 0.5);
-      const distM = posA.distanceTo(posB);
-      mid.y += Math.min(180, Math.max(40, distM * 0.14));
-      const curve = new THREE.QuadraticBezierCurve3(posA, mid, posB);
-      const pts = curve.getPoints(40);
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
-      const lineMat = new THREE.LineDashedMaterial({
-        color: '#22d3ee',
-        dashSize: 24,
-        gapSize: 12,
-      });
-      const arc = new THREE.Line(lineGeo, lineMat);
-      arc.computeLineDistances();
-      group.add(arc);
-    }
-  }, [pickedAddress, routePointA, routePointB]);
+  }, [pickedAddress]);
 
   const handleSelectPlace = (place: DaNangPlaceEntry) => {
     const wp = wgs84ToThree(place.lat, place.lon, 0);
@@ -1526,7 +1719,7 @@ export const City3DViewer: React.FC = () => {
     setSearchOpen(false);
   };
 
-  const copyText = (text: string, tag: 'single' | 'route') => {
+  const copyText = (text: string, tag: 'single') => {
     try {
       void navigator.clipboard?.writeText(text);
     } catch {
@@ -1535,16 +1728,6 @@ export const City3DViewer: React.FC = () => {
     setCopiedTag(tag);
     window.setTimeout(() => setCopiedTag((curr) => (curr === tag ? null : curr)), 1600);
   };
-
-  const routeDistanceM =
-    routePointA && routePointB
-      ? haversineDistanceMeters(
-          routePointA.lat,
-          routePointA.lon,
-          routePointB.lat,
-          routePointB.lon
-        )
-      : null;
 
   const activeUavs = Object.values(uavStates);
 
@@ -1644,12 +1827,25 @@ export const City3DViewer: React.FC = () => {
 
       {/* Top-Left Compact 3D Airspace HUD (shown only when left flight list and Khối 5 panel are closed) */}
       {!leftPanelOpen && !tacticalPanelOpen && (
-      <div className="absolute top-4 left-4 z-10 w-68 bg-slate-950/85 backdrop-blur-md border border-slate-700/70 rounded-lg shadow-xl overflow-hidden text-xs">
+      <div
+        ref={hudDrag.panelRef}
+        style={hudDrag.dragStyle}
+        className={`absolute top-4 left-4 z-10 w-68 bg-slate-950/85 backdrop-blur-md border border-slate-700/70 rounded-lg shadow-xl overflow-hidden text-xs ${
+          hudDrag.isDragging ? 'ring-1 ring-cyan-400/70' : ''
+        }`}
+      >
         <button
+          {...hudDrag.dragHandleProps}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            hudDrag.resetOffset();
+          }}
           onClick={() => setHudExpanded(!hudExpanded)}
-          className="w-full px-3 py-2 flex items-center justify-between bg-slate-900/90 border-b border-slate-800 text-left hover:bg-slate-800/80 transition-colors"
+          title="Bấm để mở/gập • Kéo để di chuyển • Nhấp đúp để về góc"
+          className="w-full px-2.5 py-2 flex items-center justify-between bg-slate-900/90 border-b border-slate-800 text-left hover:bg-slate-800/80 transition-colors cursor-grab active:cursor-grabbing touch-none"
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
             <span
               className={`w-2 h-2 rounded-full ${
                 connectionStatus === 'CONNECTED' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
@@ -1698,171 +1894,264 @@ export const City3DViewer: React.FC = () => {
       </div>
       )}
 
-      {/* Top-Right 3D Controls & Camera Presets (offset below top-center switcher) */}
-      <div className="absolute top-14 right-4 z-10 flex flex-col gap-2 bg-slate-900/90 backdrop-blur-md p-2.5 rounded-lg border border-slate-700/60 shadow-xl w-52">
+      {/* Top-Right Compact 2-Tab 3D Controls Card (Draggable) */}
+      <div
+        ref={controlsDrag.panelRef}
+        style={controlsDrag.dragStyle}
+        className={`absolute top-4 right-4 z-10 flex flex-col gap-1.5 bg-slate-900/92 backdrop-blur-md p-2 rounded-xl border border-slate-700/70 shadow-xl w-56 ${
+          controlsDrag.isDragging ? 'ring-1 ring-cyan-400/70' : ''
+        }`}
+      >
         <button
           type="button"
+          {...controlsDrag.dragHandleProps}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            controlsDrag.resetOffset();
+          }}
           onClick={() => setControlsOpen(!controlsOpen)}
-          className="flex items-center justify-between text-[10px] font-semibold text-slate-300 uppercase tracking-wider px-0.5 hover:text-white"
+          title="Bấm để mở/gập • Kéo để di chuyển • Nhấp đúp để về góc"
+          className="flex items-center justify-between text-[10px] font-bold text-slate-200 uppercase tracking-wider px-0.5 hover:text-white cursor-grab active:cursor-grabbing touch-none"
         >
-          <span>Góc nhìn &amp; Lớp 3D</span>
+          <span className="flex items-center gap-1">
+            <GripVertical className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            Góc nhìn &amp; Lớp 3D
+          </span>
           {controlsOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         </button>
 
         {controlsOpen && (
-        <>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            onClick={() => flyCameraPreset(new THREE.Vector3(-280, 175, 290), new THREE.Vector3(85, 20, 10))}
-            className="flex items-center justify-center gap-1 py-1.5 px-2 text-[11px] font-medium text-cyan-300 bg-cyan-950/70 hover:bg-cyan-900/80 rounded border border-cyan-700/70 transition-all"
-          >
-            <Compass className="w-3 h-3" />
-            Cầu Rồng
-          </button>
-          <button
-            onClick={() => flyCameraPreset(new THREE.Vector3(-1850, 1450, 2450), new THREE.Vector3(235, 20, 350))}
-            className="py-1.5 px-2 text-[11px] font-medium text-slate-200 bg-slate-800/90 hover:bg-slate-700 rounded border border-slate-700 transition-all"
-          >
-            Toàn cảnh
-          </button>
-        </div>
+          <>
+            <div className="grid grid-cols-2 gap-1 bg-slate-950/80 p-0.5 rounded-lg border border-slate-800 text-[10px] font-semibold">
+              <button
+                type="button"
+                onClick={() => setControlTab('VIEW')}
+                className={`py-1 rounded transition-all ${
+                  controlTab === 'VIEW'
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Góc nhìn
+              </button>
+              <button
+                type="button"
+                onClick={() => setControlTab('LAYERS')}
+                className={`py-1 rounded transition-all ${
+                  controlTab === 'LAYERS'
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Lớp bản đồ
+              </button>
+            </div>
 
-        <button
-          onClick={() => {
-            const p = wgs84ToThree(16.054, 108.2305, 0);
-            flyCameraPreset(new THREE.Vector3(p.x - 1650, 1250, p.z + 2450), new THREE.Vector3(p.x, 25, p.z));
-          }}
-          className="flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-semibold text-amber-300 bg-amber-950/50 hover:bg-amber-900/60 rounded border border-amber-600/60 transition-all"
-        >
-          <Layers className="w-3.5 h-3.5" />
-          Khu 3D Thực (40 km² HD)
-        </button>
+            {controlTab === 'VIEW' ? (
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    onClick={() => flyCameraPreset(new THREE.Vector3(-280, 175, 290), new THREE.Vector3(85, 20, 10))}
+                    className="flex items-center justify-center gap-1 py-1 px-1.5 text-[10px] font-medium text-cyan-300 bg-cyan-950/70 hover:bg-cyan-900/80 rounded border border-cyan-700/70"
+                  >
+                    <Compass className="w-3 h-3" />
+                    Cầu Rồng
+                  </button>
+                  <button
+                    onClick={() => flyCameraPreset(new THREE.Vector3(-1850, 1450, 2450), new THREE.Vector3(235, 20, 350))}
+                    className="py-1 px-1.5 text-[10px] font-medium text-slate-200 bg-slate-800/90 hover:bg-slate-700 rounded border border-slate-700"
+                  >
+                    Toàn cảnh
+                  </button>
+                  <button
+                    onClick={() => {
+                      const p = wgs84ToThree(16.054, 108.2305, 0);
+                      flyCameraPreset(new THREE.Vector3(p.x - 1650, 1250, p.z + 2450), new THREE.Vector3(p.x, 25, p.z));
+                    }}
+                    className="flex items-center justify-center gap-1 py-1 px-1.5 text-[10px] font-semibold text-amber-300 bg-amber-950/50 hover:bg-amber-900/60 rounded border border-amber-600/60"
+                  >
+                    <Layers className="w-3 h-3" />
+                    40 km² HD
+                  </button>
+                  <button
+                    onClick={() => {
+                      const p = wgs84ToThree(16.0326, 108.2339, 0);
+                      flyCameraPreset(new THREE.Vector3(p.x - 820, 420, p.z + 920), new THREE.Vector3(p.x, 25, p.z));
+                    }}
+                    className="flex items-center justify-center gap-1 py-1 px-1.5 text-[10px] font-semibold text-emerald-300 bg-emerald-950/50 hover:bg-emerald-900/60 rounded border border-emerald-600/60"
+                  >
+                    <Navigation className="w-3 h-3" />
+                    Khu Nam
+                  </button>
+                </div>
 
-        <button
-          onClick={() => {
-            const p = wgs84ToThree(16.0326, 108.2339, 0);
-            flyCameraPreset(new THREE.Vector3(p.x - 820, 420, p.z + 920), new THREE.Vector3(p.x, 25, p.z));
-          }}
-          className="flex items-center justify-center gap-1.5 py-1.5 px-2 text-[10px] font-semibold text-emerald-300 bg-emerald-950/50 hover:bg-emerald-900/60 rounded border border-emerald-600/60 transition-all"
-        >
-          <Navigation className="w-3 h-3" />
-          Khu Nam (CV Châu Á · Tiên Sơn)
-        </button>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setVertiportsMenuOpen((v) => !v)}
+                    className="w-full flex items-center justify-between gap-1.5 py-1 px-2 text-[10px] font-semibold text-emerald-300 bg-emerald-950/40 hover:bg-emerald-900/50 rounded border border-emerald-700/60"
+                  >
+                    <span className="flex items-center gap-1">
+                      <MapPin className="w-3 h-3" />
+                      Sân đáp nóc nhà ({vertiports.length})
+                    </span>
+                    {vertiportsMenuOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                  </button>
+                  {vertiportsMenuOpen && vertiports.length > 0 && (
+                    <div className="mt-1 max-h-36 overflow-y-auto rounded border border-emerald-800/70 bg-slate-950/95 divide-y divide-slate-800/70">
+                      {vertiports.map((vp) => (
+                        <button
+                          key={vp.code}
+                          type="button"
+                          onClick={() => {
+                            focusVertiportByCode(vp.code);
+                            setVertiportsMenuOpen(false);
+                          }}
+                          className="w-full px-2 py-1 text-left hover:bg-emerald-950/60 flex items-center justify-between gap-1 text-[10px]"
+                        >
+                          <span className="text-slate-200 truncate">{vp.code}</span>
+                          <span className="text-emerald-400 font-mono shrink-0">{Math.round(vp.elevationM)}m</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
-        <button
-          onClick={() => {
-            if (!followSelected && !selectedUavId && activeUavs.length > 0) {
-              selectUav(activeUavs[0].uav_id);
-            }
-            setFollowSelected(!followSelected);
-          }}
-          className={`flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-semibold rounded border transition-all ${
-            followSelected
-              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/60 shadow-sm'
-              : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-700'
-          }`}
-        >
-          <Crosshair className="w-3.5 h-3.5" />
-          <span>{followSelected ? 'Đang bám theo UAV' : 'Bám theo UAV'}</span>
-        </button>
+                <div className="space-y-1">
+                  <div className="grid grid-cols-3 gap-1">
+                    <button
+                      onClick={() => {
+                        if (cameraMode !== 'FOLLOW_ONE' && !selectedUavId && activeUavs.length > 0) {
+                          selectUav(activeUavs[0].uav_id);
+                        }
+                        setCameraMode(cameraMode === 'FOLLOW_ONE' ? 'FREE' : 'FOLLOW_ONE');
+                      }}
+                      className={`flex items-center justify-center gap-1 py-1 px-1 text-[10px] font-semibold rounded border transition-all ${
+                        cameraMode === 'FOLLOW_ONE'
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/60'
+                          : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-700'
+                      }`}
+                      title="Bám mượt 1 UAV đang chọn"
+                    >
+                      <Crosshair className="w-3 h-3 shrink-0" />
+                      <span>Bám 1</span>
+                    </button>
+                    <button
+                      onClick={() => setCameraMode(cameraMode === 'FOLLOW_ALL' ? 'FREE' : 'FOLLOW_ALL')}
+                      className={`flex items-center justify-center gap-1 py-1 px-1 text-[10px] font-semibold rounded border transition-all ${
+                        cameraMode === 'FOLLOW_ALL'
+                          ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/60'
+                          : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-700'
+                      }`}
+                      title="Tự căn khung giữ toàn bộ UAV"
+                    >
+                      <Users className="w-3 h-3 shrink-0" />
+                      <span>Tất cả</span>
+                    </button>
+                    <button
+                      onClick={() => setCameraMode(cameraMode === 'FOLLOW_CONFLICTS' ? 'FREE' : 'FOLLOW_CONFLICTS')}
+                      className={`flex items-center justify-center gap-1 py-1 px-1 text-[10px] font-semibold rounded border transition-all ${
+                        cameraMode === 'FOLLOW_CONFLICTS'
+                          ? 'bg-rose-500/30 text-rose-200 border-rose-400/70'
+                          : conflicts.length > 0
+                          ? 'bg-rose-950/70 text-rose-300 border-rose-700/70 hover:bg-rose-900/80'
+                          : 'bg-slate-800/60 text-slate-400 border-slate-700 hover:bg-slate-700'
+                      }`}
+                      title="Bám mượt cụm UAV xung đột"
+                    >
+                      <ShieldAlert className="w-3 h-3 shrink-0" />
+                      <span>XĐ</span>
+                    </button>
+                  </div>
+                  {cameraMode === 'FOLLOW_ONE' && activeUavs.length > 1 && (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const idx = activeUavs.findIndex((u) => u.uav_id === selectedUavId);
+                          const prevIdx = idx <= 0 ? activeUavs.length - 1 : idx - 1;
+                          selectUav(activeUavs[prevIdx].uav_id);
+                        }}
+                        className="flex-1 flex items-center justify-center gap-0.5 py-0.5 text-[10px] bg-slate-950/80 hover:bg-slate-800 text-slate-200 border border-slate-700 rounded"
+                      >
+                        <ChevronLeft className="w-3 h-3" /> Trước
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const idx = activeUavs.findIndex((u) => u.uav_id === selectedUavId);
+                          const nextIdx = (idx + 1) % activeUavs.length;
+                          selectUav(activeUavs[nextIdx].uav_id);
+                        }}
+                        className="flex-1 flex items-center justify-center gap-0.5 py-0.5 text-[10px] bg-slate-950/80 hover:bg-slate-800 text-slate-200 border border-slate-700 rounded"
+                      >
+                        Sau <ChevronRight className="w-3 h-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
 
-        <div className="border-t border-slate-800 my-0.5" />
-
-        <div className="flex flex-col gap-1">
-          <label className="flex items-center gap-2 text-xs text-slate-300 px-0.5 cursor-pointer hover:text-white">
-            <input
-              type="checkbox"
-              checked={show3DCity}
-              onChange={() => useMonitoringStore.getState().toggleLayer('city3d')}
-              className="rounded bg-slate-800 border-slate-700 text-cyan-500 focus:ring-0"
-            />
-            Đô thị Đà Nẵng &amp; Cầu
-          </label>
-          <label className="flex items-center gap-2 text-xs text-slate-300 px-0.5 cursor-pointer hover:text-white">
-            <input
-              type="checkbox"
-              checked={showZones}
-              onChange={() => useMonitoringStore.getState().toggleLayer('zones')}
-              className="rounded bg-slate-800 border-slate-700 text-cyan-500 focus:ring-0"
-            />
-            Vùng hạn chế 3D (NFZ)
-          </label>
-          <label className="flex items-center gap-2 text-xs text-slate-300 px-0.5 cursor-pointer hover:text-white">
-            <input
-              type="checkbox"
-              checked={showPlans}
-              onChange={() => useMonitoringStore.getState().toggleLayer('plans')}
-              className="rounded bg-slate-800 border-slate-700 text-cyan-500 focus:ring-0"
-            />
-            Kế hoạch bay dự kiến
-          </label>
-          <label className="flex items-center gap-2 text-xs text-slate-300 px-0.5 cursor-pointer hover:text-white">
-            <input
-              type="checkbox"
-              checked={showPlannedGhosts}
-              onChange={() => useMonitoringStore.getState().toggleLayer('ghosts')}
-              className="rounded bg-slate-800 border-slate-700 text-fuchsia-500 focus:ring-0"
-            />
-            Vị trí kế hoạch P(t)
-          </label>
-          <label className="flex items-center gap-2 text-xs text-slate-300 px-0.5 cursor-pointer hover:text-white">
-            <input
-              type="checkbox"
-              checked={showTrails}
-              onChange={() => useMonitoringStore.getState().toggleLayer('trails')}
-              className="rounded bg-slate-800 border-slate-700 text-cyan-500 focus:ring-0"
-            />
-            Vệt bay thực tế (Trails)
-          </label>
-          <label className="flex items-center gap-2 text-xs text-slate-300 px-0.5 cursor-pointer hover:text-white">
-            <input
-              type="checkbox"
-              checked={showPredictions}
-              onChange={() => useMonitoringStore.getState().toggleLayer('predictions')}
-              className="rounded bg-slate-800 border-slate-700 text-amber-500 focus:ring-0"
-            />
-            Dự đoán đường đi (- - - -)
-          </label>
-          <label className="flex items-center gap-2 text-xs text-slate-300 px-0.5 cursor-pointer hover:text-white">
-            <input
-              type="checkbox"
-              checked={showAddressLabels}
-              onChange={() => setShowAddressLabels((v) => !v)}
-              className="rounded bg-slate-800 border-slate-700 text-emerald-500 focus:ring-0"
-            />
-            Nhãn địa danh &amp; đường thật
-          </label>
-        </div>
-
-        <button
-          onClick={() =>
-            setUavScaleMode(uavScaleMode === 'ADAPTIVE_REAL' ? 'HERO' : 'ADAPTIVE_REAL')
-          }
-          className="mt-0.5 flex items-center justify-center gap-1.5 py-1 px-2 text-[10px] font-mono text-slate-300 bg-slate-950/70 hover:bg-slate-800 rounded border border-slate-800 transition-all"
-        >
-          <Eye className="w-3 h-3 text-cyan-400" />
-          {uavScaleMode === 'ADAPTIVE_REAL'
-            ? 'Cỡ UAV: Tự động (Thật gần / Rõ xa)'
-            : 'Cỡ UAV: Nổi bật (MVP)'}
-        </button>
-
-        <button
-          onClick={() => setMapTheme(mapTheme === 'DARK_TACTICAL' ? 'DAYLIGHT' : 'DARK_TACTICAL')}
-          className="flex items-center justify-center gap-1.5 py-1 px-2 text-[10px] font-mono text-slate-300 bg-slate-950/70 hover:bg-slate-800 rounded border border-slate-800 transition-all"
-        >
-          {mapTheme === 'DARK_TACTICAL' ? (
-            <>
-              <Moon className="w-3 h-3 text-cyan-400" />
-              Nền: Đêm chiến thuật
-            </>
-          ) : (
-            <>
-              <Sun className="w-3 h-3 text-amber-400" />
-              Nền: Ban ngày thực tế
-            </>
-          )}
-        </button>
-        </>
+                <div className="grid grid-cols-2 gap-1 pt-0.5 border-t border-slate-800">
+                  <button
+                    onClick={() => setMapTheme(mapTheme === 'DARK_TACTICAL' ? 'DAYLIGHT' : 'DARK_TACTICAL')}
+                    className="flex items-center justify-center gap-1 py-1 px-1.5 text-[10px] font-mono text-slate-200 bg-slate-950/70 hover:bg-slate-800 rounded border border-slate-800"
+                  >
+                    {mapTheme === 'DARK_TACTICAL' ? (
+                      <>
+                        <Moon className="w-3 h-3 text-cyan-400" />
+                        Đêm
+                      </>
+                    ) : (
+                      <>
+                        <Sun className="w-3 h-3 text-amber-400" />
+                        Ngày
+                      </>
+                    )}
+                  </button>
+                  <button
+                    onClick={() =>
+                      setUavScaleMode(uavScaleMode === 'ADAPTIVE_REAL' ? 'HERO' : 'ADAPTIVE_REAL')
+                    }
+                    className="flex items-center justify-center gap-1 py-1 px-1.5 text-[10px] font-mono text-slate-200 bg-slate-950/70 hover:bg-slate-800 rounded border border-slate-800"
+                    title="Chuyển cỡ hiển thị UAV theo tầm nhìn"
+                  >
+                    <Eye className="w-3 h-3 text-cyan-400" />
+                    {uavScaleMode === 'ADAPTIVE_REAL' ? 'Auto' : 'To'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-1 text-[10px]">
+                {[
+                  { label: 'Đô thị 3D', active: show3DCity, onClick: () => useMonitoringStore.getState().toggleLayer('city3d'), cls: 'bg-cyan-500/20 text-cyan-200 border-cyan-500/50' },
+                  { label: 'Sân đáp', active: showVertiports, onClick: () => useMonitoringStore.getState().toggleLayer('vertiports'), cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-500/50' },
+                  { label: 'Vùng cấm', active: showZones, onClick: () => useMonitoringStore.getState().toggleLayer('zones'), cls: 'bg-amber-500/20 text-amber-200 border-amber-500/50' },
+                  { label: 'Kế hoạch', active: showPlans, onClick: () => { useMonitoringStore.getState().toggleLayer('plans'); useMonitoringStore.getState().toggleLayer('ghosts'); }, cls: 'bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-500/50' },
+                  { label: 'Vệt bay', active: showTrails, onClick: () => useMonitoringStore.getState().toggleLayer('trails'), cls: 'bg-cyan-500/20 text-cyan-200 border-cyan-500/50' },
+                  { label: 'Dự đoán', active: showPredictions, onClick: () => useMonitoringStore.getState().toggleLayer('predictions'), cls: 'bg-amber-500/20 text-amber-200 border-amber-500/50' },
+                  { label: 'Địa danh', active: showAddressLabels, onClick: () => setShowAddressLabels((v) => !v), cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-500/50' },
+                  { label: 'UAV mẫu K2', active: showSampleKhoi2Uavs, onClick: () => useMonitoringStore.getState().setShowSampleKhoi2Uavs(!showSampleKhoi2Uavs), cls: 'bg-rose-500/20 text-rose-200 border-rose-500/50' },
+                ].map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={chip.onClick}
+                    className={`py-1.5 px-1.5 rounded border font-medium transition-all text-center truncate ${
+                      chip.active
+                        ? chip.cls
+                        : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-slate-200'
+                    }`}
+                  >
+                    {chip.active ? '● ' : '○ '}
+                    {chip.label}
+                  </button>
+                ))}
+                <div className="col-span-2 text-[9px] text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded px-2 py-1 leading-snug">
+                  <b>UAV mẫu K2:</b> bật/tắt 2 con giả lập có sẵn (<span className="font-mono">uav-1, uav-2</span>) của Khối 2.
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -1891,127 +2180,69 @@ export const City3DViewer: React.FC = () => {
         © Esri, Vantor • Copernicus DEM • Overture Maps • OSM • Google Open Buildings
       </div>
 
-      {/* Compact Picked Real-Address & A -> B Route Card */}
-      {(pickedAddress || routePointA || routePointB) && (
+      {/* Compact Picked Real-Address Inspection Card (Read-Only Monitoring Lookup) */}
+      {pickedAddress && (
         <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-20 w-[26rem] max-w-[calc(100%-22rem)] bg-slate-950/92 backdrop-blur-xl border border-slate-700/80 rounded-xl shadow-2xl p-2.5 text-[11px] font-sans space-y-2">
-          {pickedAddress && (
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-start gap-2 min-w-0">
-                <MapPin className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="font-bold text-white truncate">{pickedAddress.title}</span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-mono ${
-                        pickedAddress.source === 'OSM_LIVE'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-cyan-500/20 text-cyan-300'
-                      }`}
-                    >
-                      {pickedAddress.source === 'OSM_LIVE' ? 'OSM Live' : 'OSM 40km²'}
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 truncate">{pickedAddress.subtitle}</div>
-                  <div className="text-[10px] font-mono text-slate-300 mt-0.5">
-                    {pickedAddress.lat.toFixed(5)}, {pickedAddress.lon.toFixed(5)} • cao ~
-                    {pickedAddress.elevationM}m
-                  </div>
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <MapPin className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="font-bold text-white truncate">{pickedAddress.title}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono ${
+                      pickedAddress.category === 'water'
+                        ? 'bg-sky-500/20 text-sky-300'
+                        : pickedAddress.source === 'OSM_LIVE'
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-cyan-500/20 text-cyan-300'
+                    }`}
+                  >
+                    {pickedAddress.category === 'water'
+                      ? 'Mặt nước'
+                      : pickedAddress.source === 'OSM_LIVE'
+                      ? 'OSM Live'
+                      : 'OSM 40km²'}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">{pickedAddress.subtitle}</div>
+                <div className="text-[10px] font-mono text-slate-300 mt-0.5">
+                  {pickedAddress.lat.toFixed(5)}, {pickedAddress.lon.toFixed(5)} • cao ~
+                  {pickedAddress.elevationM}m
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setPickedAddress(null)}
-                className="p-0.5 text-slate-400 hover:text-white rounded hover:bg-slate-800 shrink-0"
-                title="Đóng ghim"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
             </div>
-          )}
+            <button
+              type="button"
+              onClick={() => setPickedAddress(null)}
+              className="p-0.5 text-slate-400 hover:text-white rounded hover:bg-slate-800 shrink-0"
+              title="Đóng ghim"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
-          {pickedAddress && (
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                type="button"
-                onClick={() =>
-                  copyText(`${pickedAddress.lat.toFixed(6)}, ${pickedAddress.lon.toFixed(6)}`, 'single')
-                }
-                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-medium"
-              >
-                {copiedTag === 'single' ? (
-                  <>
-                    <Check className="w-3 h-3 text-emerald-400" />
-                    Đã copy
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3 h-3 text-cyan-400" />
-                    Copy tọa độ
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setRoutePointA(pickedAddress)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-700/70 text-cyan-200 text-[10px] font-semibold"
-              >
-                Đặt điểm đi (A)
-              </button>
-              <button
-                type="button"
-                onClick={() => setRoutePointB(pickedAddress)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/70 text-emerald-200 text-[10px] font-semibold"
-              >
-                Đặt điểm đến (B)
-              </button>
-            </div>
-          )}
-
-          {(routePointA || routePointB) && (
-            <div className="pt-1.5 border-t border-slate-800 flex items-center justify-between gap-2 text-[10px]">
-              <div className="min-w-0 text-slate-300 truncate">
-                <span className="text-cyan-300 font-bold">A:</span> {routePointA?.title ?? '—'}{' '}
-                <span className="text-slate-500">→</span>{' '}
-                <span className="text-emerald-300 font-bold">B:</span> {routePointB?.title ?? '—'}
-                {routeDistanceM !== null && (
-                  <span className="ml-1.5 font-mono text-amber-300">
-                    (
-                    {routeDistanceM >= 1000
-                      ? `${(routeDistanceM / 1000).toFixed(2)} km`
-                      : `${Math.round(routeDistanceM)} m`}
-                    )
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                {routePointA && routePointB && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyText(
-                        `A (${routePointA.title}): ${routePointA.lat.toFixed(6)}, ${routePointA.lon.toFixed(6)} | B (${routePointB.title}): ${routePointB.lat.toFixed(6)}, ${routePointB.lon.toFixed(6)}`,
-                        'route'
-                      )
-                    }
-                    className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 font-medium"
-                  >
-                    {copiedTag === 'route' ? 'Đã copy' : 'Copy A→B'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRoutePointA(null);
-                    setRoutePointB(null);
-                  }}
-                  className="px-1.5 py-0.5 rounded bg-slate-800/70 hover:bg-slate-700 text-slate-400 hover:text-white"
-                  title="Xóa tuyến A→B"
-                >
-                  Xóa
-                </button>
-              </div>
-            </div>
-          )}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() =>
+                copyText(`${pickedAddress.lat.toFixed(6)}, ${pickedAddress.lon.toFixed(6)}`, 'single')
+              }
+              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-medium"
+            >
+              {copiedTag === 'single' ? (
+                <>
+                  <Check className="w-3 h-3 text-emerald-400" />
+                  Đã copy
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3 h-3 text-cyan-400" />
+                  Copy tọa độ
+                </>
+              )}
+            </button>
+          </div>
         </div>
       )}
 

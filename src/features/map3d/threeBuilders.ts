@@ -10,6 +10,7 @@ import {
   generateUrbanDistrictBlocks,
 } from '../../data/danang3DEnvironment';
 import { UAVType } from '../../types/telemetry';
+import { Khoi1Vertiport } from '../../services/dispatch/Khoi1SyncService';
 import { DANANG_ENU_ORIGIN, enuToWgs84, wgs84ToEnu } from '../../utils/coordinates';
 
 /**
@@ -726,6 +727,166 @@ export function buildDaNangCityEnvironment(): THREE.Group {
   });
 
   return cityGroup;
+}
+
+export interface Vertiport3DHandle {
+  group: THREE.Group;
+  beacons: THREE.MeshBasicMaterial[];
+  labelSprite: THREE.Sprite;
+  worldPos: THREE.Vector3;
+}
+
+/**
+ * Builds a realistic 3D UAV Vertiport landing pad synced 1:1 with Khối 1 (`/api/vertiports/approved`)
+ * and Khối 2 Gazebo (`danang_city_uav_world.sdf`).
+ */
+export function buildRooftopVertiport3D(vp: Khoi1Vertiport, groundY: number): Vertiport3DHandle {
+  const group = new THREE.Group();
+  group.name = `VERTIPORT_${vp.code}`;
+
+  const pos = wgs84ToThree(vp.latitude, vp.longitude, 0);
+  const deckY =
+    vp.padType === 'GROUND_FIXED_WING'
+      ? Math.max(vp.elevationM, groundY + 0.35)
+      : Math.max(vp.elevationM, groundY) + 0.14;
+  group.position.set(pos.x, deckY, pos.z);
+  group.rotation.y = (vp.yawDeg * Math.PI) / 180;
+
+  const w = Math.max(4, vp.widthM);
+  const d = Math.max(4, vp.lengthM);
+  const deckThick = 0.24;
+  const topY = deckThick / 2;
+  const beacons: THREE.MeshBasicMaterial[] = [];
+
+  if (vp.padType === 'GROUND_FIXED_WING') {
+    const runway = new THREE.Mesh(
+      new THREE.BoxGeometry(w, deckThick, d),
+      new THREE.MeshStandardMaterial({ color: '#232933', roughness: 0.85 })
+    );
+    runway.receiveShadow = true;
+    group.add(runway);
+
+    // White edge lines
+    const edgeMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+    const edgeGeo = new THREE.BoxGeometry(0.38, 0.04, d * 0.96);
+    for (const sx of [-1, 1]) {
+      const edge = new THREE.Mesh(edgeGeo, edgeMat);
+      edge.position.set(sx * (w / 2 - 0.6), topY + 0.025, 0);
+      group.add(edge);
+    }
+
+    // Dashed centerline
+    const dashCount = Math.max(3, Math.floor(d / 20));
+    const dashGeo = new THREE.BoxGeometry(0.45, 0.04, Math.min(8, d / (dashCount * 2)));
+    for (let i = 0; i < dashCount; i++) {
+      const z = -d * 0.42 + (i / Math.max(1, dashCount - 1)) * (d * 0.84);
+      const dash = new THREE.Mesh(dashGeo, edgeMat);
+      dash.position.set(0, topY + 0.025, z);
+      group.add(dash);
+    }
+
+    // Threshold green/amber edge lights
+    const threshGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.5, 10);
+    for (const sz of [-1, 1]) {
+      const mat = new THREE.MeshBasicMaterial({ color: sz < 0 ? '#22c55e' : '#f59e0b' });
+      beacons.push(mat);
+      for (const sx of [-0.4, 0, 0.4]) {
+        const lamp = new THREE.Mesh(threshGeo, mat);
+        lamp.position.set(sx * w, topY + 0.25, sz * (d / 2 - 0.8));
+        group.add(lamp);
+      }
+    }
+  } else {
+    // Rooftop Multirotor / VTOL Hybrid pad matching Gazebo `build_rooftop_vertiport()`
+    const deck = new THREE.Mesh(
+      new THREE.BoxGeometry(w, deckThick, d),
+      new THREE.MeshStandardMaterial({ color: '#263347', roughness: 0.72, metalness: 0.15 })
+    );
+    deck.castShadow = false;
+    deck.receiveShadow = true;
+    group.add(deck);
+
+    const minDim = Math.min(w, d);
+    const ringR = minDim * 0.34;
+    const fatoRing = new THREE.Mesh(
+      new THREE.RingGeometry(Math.max(0.5, ringR - 0.44), ringR, 36),
+      new THREE.MeshBasicMaterial({ color: '#f5c71f', side: THREE.DoubleSide })
+    );
+    fatoRing.rotation.x = -Math.PI / 2;
+    fatoRing.position.y = topY + 0.03;
+    group.add(fatoRing);
+
+    // Crisp white ICAO 'H' marking
+    const hLen = minDim * 0.28;
+    const hW = Math.max(0.35, minDim * 0.048);
+    const hOff = minDim * 0.11;
+    const hMat = new THREE.MeshBasicMaterial({ color: '#f8fafc' });
+    const legGeo = new THREE.BoxGeometry(hW, 0.04, hLen);
+    const leftLeg = new THREE.Mesh(legGeo, hMat);
+    leftLeg.position.set(-hOff, topY + 0.04, 0);
+    const rightLeg = new THREE.Mesh(legGeo, hMat);
+    rightLeg.position.set(hOff, topY + 0.04, 0);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(hOff * 2, 0.04, hW), hMat);
+    bar.position.set(0, topY + 0.04, 0);
+    group.add(leftLeg, rightLeg, bar);
+
+    // Yellow hazard perimeter curb
+    const curbMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.55 });
+    const railX = Math.max(0.5, w / 2 - 0.14);
+    const railZ = Math.max(0.5, d / 2 - 0.14);
+    const curbNSGeo = new THREE.BoxGeometry(w, 0.26, 0.18);
+    const curbEWGeo = new THREE.BoxGeometry(0.18, 0.26, d);
+    const north = new THREE.Mesh(curbNSGeo, curbMat);
+    north.position.set(0, topY + 0.12, -railZ);
+    const south = new THREE.Mesh(curbNSGeo, curbMat);
+    south.position.set(0, topY + 0.12, railZ);
+    const east = new THREE.Mesh(curbEWGeo, curbMat);
+    east.position.set(railX, topY + 0.12, 0);
+    const west = new THREE.Mesh(curbEWGeo, curbMat);
+    west.position.set(-railX, topY + 0.12, 0);
+    group.add(north, south, east, west);
+
+    // 4 corner green LED approach beacons
+    const beaconGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.48, 10);
+    const beaconMat = new THREE.MeshBasicMaterial({ color: '#19f273' });
+    beacons.push(beaconMat);
+    const bx = Math.max(0.6, w / 2 - 0.55);
+    const bz = Math.max(0.6, d / 2 - 0.55);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const b = new THREE.Mesh(beaconGeo, beaconMat);
+        b.position.set(sx * bx, topY + 0.24, sz * bz);
+        group.add(b);
+      }
+    }
+  }
+
+  // Click target hit-volume so picking Vertiports from afar feels effortless
+  const hitPad = new THREE.Mesh(
+    new THREE.BoxGeometry(Math.max(12, w + 4), 4, Math.max(12, d + 4)),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  hitPad.position.y = 1.5;
+  group.add(hitPad);
+
+  group.traverse((obj) => {
+    obj.userData.vertiportCode = vp.code;
+  });
+
+  const labelSprite = createAddressPillSprite(
+    `${vp.code} · ${Math.round(vp.elevationM)}m`,
+    vp.padType === 'GROUND_FIXED_WING' ? '#38bdf8' : '#10b981',
+    false
+  );
+  labelSprite.userData.vertiportCode = vp.code;
+  labelSprite.position.set(pos.x, deckY + 14, pos.z);
+
+  return {
+    group,
+    beacons,
+    labelSprite,
+    worldPos: new THREE.Vector3(pos.x, deckY, pos.z),
+  };
 }
 
 export interface ArticulatedUavHandle {

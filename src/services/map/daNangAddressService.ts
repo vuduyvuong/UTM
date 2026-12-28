@@ -3,7 +3,8 @@
  * for the 20 km² Da Nang 3D LOD map (public/models/danang_map/addresses.json).
  */
 
-import { haversineDistanceMeters } from '../../utils/coordinates';
+import { DANANG_3D_BRIDGES } from '../../data/danang3DEnvironment';
+import { DANANG_ENU_ORIGIN, haversineDistanceMeters, wgs84ToEnu } from '../../utils/coordinates';
 
 export type DaNangPlaceCategory =
   | 'bridge'
@@ -15,7 +16,8 @@ export type DaNangPlaceCategory =
   | 'hotel'
   | 'landmark'
   | 'street'
-  | 'address';
+  | 'address'
+  | 'water';
 
 export interface DaNangPlaceEntry {
   id: string;
@@ -91,7 +93,83 @@ export const CATEGORY_META: Record<
   landmark: { label: 'Địa danh', color: '#2dd4bf', pillBg: 'rgba(45, 212, 191, 0.18)' },
   street: { label: 'Đường', color: '#94a3b8', pillBg: 'rgba(148, 163, 184, 0.2)' },
   address: { label: 'Địa chỉ', color: '#60a5fa', pillBg: 'rgba(96, 165, 250, 0.18)' },
+  water: { label: 'Mặt nước', color: '#0ea5e9', pillBg: 'rgba(14, 165, 233, 0.18)' },
 };
+
+function pointToSegmentDist2D(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+// Exact Han River centerline anchored to real OSM bridge midpoints (half-width <= shoreline roads Bạch Đằng / Trần Hưng Đạo)
+const REAL_HAN_RIVER_CENTERLINE: Array<{ lat: number; lon: number; halfWidthM: number }> = [
+  { lat: 16.0150, lon: 108.2320, halfWidthM: 185 }, // Nam (Cẩm Lệ / Hòa Xuân)
+  { lat: 16.0354, lon: 108.2359, halfWidthM: 175 }, // Cầu Tiên Sơn
+  { lat: 16.0503, lon: 108.2292, halfWidthM: 175 }, // Cầu Trần Thị Lý
+  { lat: 16.0560, lon: 108.2276, halfWidthM: 185 }, // Giữa Trần Thị Lý - Cầu Rồng
+  { lat: 16.0612, lon: 108.2271, halfWidthM: 175 }, // Cầu Rồng
+  { lat: 16.0647, lon: 108.2270, halfWidthM: 175 }, // Giữa Cầu Rồng - Cầu Sông Hàn
+  { lat: 16.0722, lon: 108.2273, halfWidthM: 170 }, // Cầu Sông Hàn
+  { lat: 16.0825, lon: 108.2268, halfWidthM: 180 }, // Cảng Sông Hàn / Novotel
+  { lat: 16.0927, lon: 108.2248, halfWidthM: 210 }, // Cầu Thuận Phước (cửa sông)
+  { lat: 16.0980, lon: 108.2215, halfWidthM: 250 }, // Ra vịnh Đà Nẵng
+];
+
+/**
+ * Detects whether a WGS84 point lies over the Han River, Da Nang Bay, or East Sea
+ * (returning null when the point sits directly on one of the Han River bridges or shoreline roads).
+ */
+export function detectDaNangWaterBody(
+  lat: number,
+  lon: number
+): { name: string; subtitle: string } | null {
+  const pt = wgs84ToEnu(lat, lon, 0, DANANG_ENU_ORIGIN);
+
+  // Never misclassify bridge decks as open water
+  for (const br of DANANG_3D_BRIDGES) {
+    const a = wgs84ToEnu(br.startLat, br.startLon, 0, DANANG_ENU_ORIGIN);
+    const b = wgs84ToEnu(br.endLat, br.endLon, 0, DANANG_ENU_ORIGIN);
+    if (pointToSegmentDist2D(pt.x, pt.y, a.x, a.y, b.x, b.y) <= Math.max(32, br.widthM)) {
+      return null;
+    }
+  }
+
+  // Real Han River channel in WGS84 -> ENU
+  for (let i = 0; i < REAL_HAN_RIVER_CENTERLINE.length - 1; i++) {
+    const nA = REAL_HAN_RIVER_CENTERLINE[i];
+    const nB = REAL_HAN_RIVER_CENTERLINE[i + 1];
+    const a = wgs84ToEnu(nA.lat, nA.lon, 0, DANANG_ENU_ORIGIN);
+    const b = wgs84ToEnu(nB.lat, nB.lon, 0, DANANG_ENU_ORIGIN);
+    const maxW = Math.max(nA.halfWidthM, nB.halfWidthM);
+    if (pointToSegmentDist2D(pt.x, pt.y, a.x, a.y, b.x, b.y) <= maxW) {
+      return {
+        name: 'Mặt nước Sông Hàn',
+        subtitle: 'Khu vực mặt nước Sông Hàn • không có địa chỉ dân cư',
+      };
+    }
+  }
+
+  // Da Nang Bay (North) & East Sea (My Khe)
+  if ((lat > 16.0945 && lon < 108.227) || (lon > 108.2495 && lat >= 16.025)) {
+    return {
+      name: 'Mặt biển Đà Nẵng',
+      subtitle: 'Khu vực mặt biển • không có địa chỉ dân cư',
+    };
+  }
+
+  return null;
+}
 
 export function isWithinDaNang20km2(lat: number, lon: number): boolean {
   return (
@@ -334,14 +412,30 @@ export function reverseGeocodeLocal(
         nearestAddr = { entry: p, dist };
       }
     } else if (p.category === 'street') {
-      if (dist <= 220 && (!nearestStreet || dist < nearestStreet.dist)) {
+      if (dist <= 120 && (!nearestStreet || dist < nearestStreet.dist)) {
         nearestStreet = { entry: p, dist };
       }
     } else {
-      if (dist <= 140 && (!nearestLandmark || dist < nearestLandmark.dist)) {
+      if (dist <= 95 && (!nearestLandmark || dist < nearestLandmark.dist)) {
         nearestLandmark = { entry: p, dist };
       }
     }
+  }
+
+  const water = detectDaNangWaterBody(lat, lon);
+  const hasDirectOnShoreAddr = Boolean(nearestAddr && nearestAddr.dist <= 30);
+  const hasDirectBridge = Boolean(
+    nearestLandmark && nearestLandmark.entry.category === 'bridge' && nearestLandmark.dist <= 45
+  );
+  if (water && !hasDirectOnShoreAddr && !hasDirectBridge) {
+    return {
+      title: water.name,
+      subtitle: water.subtitle,
+      lat,
+      lon,
+      source: 'OSM_LOCAL',
+      category: 'water',
+    };
   }
 
   if (nearestAddr) {
@@ -423,6 +517,18 @@ export async function reverseGeocodeOnline(
   lat: number,
   lon: number
 ): Promise<ResolvedAddressResult | null> {
+  const water = detectDaNangWaterBody(lat, lon);
+  if (water) {
+    return {
+      title: water.name,
+      subtitle: water.subtitle,
+      lat,
+      lon,
+      source: 'OSM_LOCAL',
+      category: 'water',
+    };
+  }
+
   const cacheKey = `${lat.toFixed(5)},${lon.toFixed(5)}`;
   if (onlineReverseCache.has(cacheKey)) {
     return onlineReverseCache.get(cacheKey) ?? null;
@@ -439,10 +545,39 @@ export async function reverseGeocodeOnline(
       return null;
     }
     const data = (await resp.json()) as {
+      lat?: string;
+      lon?: string;
+      category?: string;
+      type?: string;
       name?: string;
       display_name?: string;
       address?: Record<string, string | undefined>;
     };
+
+    const waterTypes = new Set(['river', 'water', 'bay', 'sea', 'coastline', 'canal', 'reservoir']);
+    if (data.category === 'waterway' || (data.type && waterTypes.has(data.type))) {
+      const resolvedWater: ResolvedAddressResult = {
+        title: data.name?.trim() || 'Khu vực mặt nước',
+        subtitle: 'Khu vực mặt nước • Thành phố Đà Nẵng',
+        lat,
+        lon,
+        source: 'OSM_LIVE',
+        category: 'water',
+      };
+      onlineReverseCache.set(cacheKey, resolvedWater);
+      return resolvedWater;
+    }
+
+    // Reject Nominatim snap results located far away (>55m) from the clicked point (e.g. shops on shore when clicking water)
+    const snappedLat = Number(data.lat);
+    const snappedLon = Number(data.lon);
+    if (Number.isFinite(snappedLat) && Number.isFinite(snappedLon)) {
+      const snapDistM = haversineDistanceMeters(lat, lon, snappedLat, snappedLon);
+      if (snapDistM > 55) {
+        onlineReverseCache.set(cacheKey, null);
+        return null;
+      }
+    }
 
     const addr = data.address ?? {};
     const houseNumber = addr.house_number?.trim();

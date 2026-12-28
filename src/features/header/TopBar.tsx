@@ -1,18 +1,13 @@
 import { useMonitoringStore } from '../../stores/useMonitoringStore';
 import { useTacticalStore } from '../../stores/useTacticalStore';
-import { Radio, Wifi, WifiOff, RefreshCw, Settings, Sliders, ShieldAlert, Play, Pause, Zap, Navigation } from 'lucide-react';
+import { Radio, Wifi, WifiOff, RefreshCw, Settings, Sliders, ShieldAlert, Play, Pause } from 'lucide-react';
 
-interface TopBarProps {
-  onOpenUserView?: () => void;
-}
-
-export const TopBar: React.FC<TopBarProps> = ({ onOpenUserView }) => {
+export const TopBar: React.FC = () => {
   const {
     mode,
     connectionStatus,
     connectionMessage,
     simStatus,
-    conflictDemoActive,
     uavStates,
     alerts,
     leftPanelOpen,
@@ -20,11 +15,10 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenUserView }) => {
     setMode,
     setLeftPanelOpen,
     setRightPanelOpen,
+    setRightPanelTab,
     setSettingsModalOpen,
     togglePauseSimulation,
     setSimulationSpeed,
-    startConflictDemo,
-    stopConflictDemo,
   } = useMonitoringStore();
 
   const {
@@ -100,21 +94,6 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenUserView }) => {
           </button>
         </div>
 
-        {/* 1-Click Tactical Conflict Demo Trigger */}
-        <button
-          type="button"
-          onClick={() => (conflictDemoActive ? stopConflictDemo() : startConflictDemo())}
-          title="Chạy nhanh kịch bản 2 UAV xung đột để kiểm thử module chiến thuật Khối 5 (:8002)"
-          className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg border transition-all ${
-            conflictDemoActive
-              ? 'bg-rose-600/90 border-rose-400 text-white animate-pulse'
-              : 'bg-slate-900 border-amber-700/70 text-amber-300 hover:bg-amber-950/60'
-          }`}
-        >
-          <Zap className="w-3.5 h-3.5" />
-          <span>{conflictDemoActive ? 'Dừng XĐ Demo' : 'Mô phỏng XĐ'}</span>
-        </button>
-
         {/* Toggle Khối 5 Tactical Panel */}
         <button
           type="button"
@@ -139,19 +118,6 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenUserView }) => {
           />
           <span>Khối 5{conflicts.length > 0 ? ` (${conflicts.length})` : ''}</span>
         </button>
-
-        {/* 1-Click User Top-Down View (GrabFood-style tracker) */}
-        {onOpenUserView && (
-          <button
-            type="button"
-            onClick={onOpenUserView}
-            title="Mở giao diện theo dõi lộ trình nhìn từ trên xuống dành cho người dùng (User View)"
-            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg border bg-emerald-950/70 border-emerald-600/70 text-emerald-300 hover:bg-emerald-900/70 transition-all"
-          >
-            <Navigation className="w-3.5 h-3.5" />
-            <span>Góc nhìn User</span>
-          </button>
-        )}
 
         {/* Simulation Playback & Speed Controls (Only available in Demo mode or when sim status received) */}
         {mode === 'DEMO' && (
@@ -227,10 +193,18 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenUserView }) => {
 
         {/* Alert Counter Badge */}
         {(criticalAlertsCount > 0 || warningAlertsCount > 0) && (
-          <div className="flex items-center gap-1 px-2 py-1 rounded bg-rose-950/80 border border-rose-800/80 text-rose-300 text-xs font-mono animate-pulse">
+          <button
+            type="button"
+            onClick={() => {
+              setRightPanelOpen(true);
+              setRightPanelTab('ALERTS');
+            }}
+            title="Mở tab Cảnh báo (lệch hành lang / mất tín hiệu)"
+            className="flex items-center gap-1 px-2 py-1 rounded bg-rose-950/80 border border-rose-800/80 text-rose-300 text-xs font-mono animate-pulse cursor-pointer hover:bg-rose-900/80 transition-colors"
+          >
             <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
             <span>{criticalAlertsCount + warningAlertsCount} Cảnh báo</span>
-          </div>
+          </button>
         )}
 
         {/* Settings Modal Toggle */}

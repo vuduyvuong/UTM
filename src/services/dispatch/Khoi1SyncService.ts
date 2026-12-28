@@ -558,6 +558,200 @@ export async function fetchKhoi1Drones(vuongOutboundUrl?: string): Promise<Khoi1
     .filter((d) => d.serialNumber.length > 0);
 }
 
+export type VertiportPadType = 'ROOFTOP_MULTIROTOR' | 'GROUND_FIXED_WING' | 'VTOL_HYBRID';
+
+export interface Khoi1Vertiport {
+  id: string;
+  code: string;
+  name: string;
+  padType: VertiportPadType;
+  latitude: number;
+  longitude: number;
+  elevationM: number;
+  widthM: number;
+  lengthM: number;
+  yawDeg: number;
+  maxUavWeightKg: number;
+  capacity: number;
+  address?: string | null;
+  description?: string | null;
+  approvalStatus: string;
+}
+
+/**
+ * Default 6 rooftop Vertiports aligned 1:1 with Khối 1 InitialData.java & Khối 2 Gazebo
+ * `danang_city_uav_world.sdf` (used in DEMO mode before live sync from :8080/api/vertiports/approved).
+ */
+export const DEFAULT_DANANG_VERTIPORTS: Khoi1Vertiport[] = [
+  {
+    id: 'seed-vp-c1',
+    code: 'VP-DN-C1',
+    name: 'Vertiport Nóc Tòa Trung Tâm 1',
+    padType: 'ROOFTOP_MULTIROTOR',
+    latitude: 16.054823,
+    longitude: 108.230768,
+    elevationM: 16.0,
+    widthM: 13.0,
+    lengthM: 14.0,
+    yawDeg: 100.0,
+    maxUavWeightKg: 25,
+    capacity: 2,
+    address: 'Khu trung tâm Đà Nẵng',
+    description: 'Bãi cất hạ cánh nóc tòa nhà mặc định đồng bộ Gazebo.',
+    approvalStatus: 'APPROVED',
+  },
+  {
+    id: 'seed-vp-c2',
+    code: 'VP-DN-C2',
+    name: 'Vertiport Nóc Tòa Trung Tâm 2',
+    padType: 'ROOFTOP_MULTIROTOR',
+    latitude: 16.054495,
+    longitude: 108.231257,
+    elevationM: 17.1,
+    widthM: 13.0,
+    lengthM: 14.0,
+    yawDeg: 100.0,
+    maxUavWeightKg: 25,
+    capacity: 2,
+    address: 'Khu trung tâm Đà Nẵng',
+    description: 'Bãi đáp nóc tòa nhà liền kề.',
+    approvalStatus: 'APPROVED',
+  },
+  {
+    id: 'seed-vp-c3',
+    code: 'VP-DN-C3',
+    name: 'Vertiport Nóc Tòa Trung Tâm 3',
+    padType: 'ROOFTOP_MULTIROTOR',
+    latitude: 16.054919,
+    longitude: 108.231227,
+    elevationM: 14.7,
+    widthM: 11.0,
+    lengthM: 14.5,
+    yawDeg: 95.0,
+    maxUavWeightKg: 25,
+    capacity: 2,
+    address: 'Khu trung tâm Đà Nẵng',
+    description: 'Bãi đáp nóc tòa nhà cụm trung tâm.',
+    approvalStatus: 'APPROVED',
+  },
+  {
+    id: 'seed-vp-admin',
+    code: 'VP-DN-ADMIN',
+    name: 'Vertiport Nóc Tháp Hành Chính Bắc',
+    padType: 'ROOFTOP_MULTIROTOR',
+    latitude: 16.066522,
+    longitude: 108.222215,
+    elevationM: 114.3,
+    widthM: 32.0,
+    lengthM: 26.0,
+    yawDeg: 175.0,
+    maxUavWeightKg: 25,
+    capacity: 2,
+    address: 'Bờ Tây Bắc Sông Hàn',
+    description: 'Bãi đáp nóc tòa tháp cao tầng 114.3m.',
+    approvalStatus: 'APPROVED',
+  },
+  {
+    id: 'seed-vp-east',
+    code: 'VP-DN-EAST',
+    name: 'Vertiport Nóc Cao Ốc Bờ Đông',
+    padType: 'ROOFTOP_MULTIROTOR',
+    latitude: 16.061283,
+    longitude: 108.235535,
+    elevationM: 107.4,
+    widthM: 17.5,
+    lengthM: 26.0,
+    yawDeg: 105.0,
+    maxUavWeightKg: 25,
+    capacity: 2,
+    address: 'Bờ Đông Sông Hàn',
+    description: 'Bãi đáp nóc cao ốc bờ Đông 107.4m.',
+    approvalStatus: 'APPROVED',
+  },
+  {
+    id: 'seed-vp-west',
+    code: 'VP-DN-WEST',
+    name: 'Vertiport Nóc Tháp Cầu Rồng Tây',
+    padType: 'ROOFTOP_MULTIROTOR',
+    latitude: 16.061528,
+    longitude: 108.221378,
+    elevationM: 105.6,
+    widthM: 18.0,
+    lengthM: 11.8,
+    yawDeg: 80.0,
+    maxUavWeightKg: 25,
+    capacity: 2,
+    address: 'Bờ Tây Cầu Rồng',
+    description: 'Bãi đáp nóc tòa tháp 105.6m gần Cầu Rồng.',
+    approvalStatus: 'APPROVED',
+  },
+];
+
+export function normalizeKhoi1Vertiport(raw: Record<string, unknown>): Khoi1Vertiport | null {
+  const code = pickString(raw, 'code');
+  const name = pickString(raw, 'name');
+  const lat = Number(raw.latitude ?? raw.lat);
+  const lng = Number(raw.longitude ?? raw.lng ?? raw.lon);
+  if (
+    !code ||
+    !name ||
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return null;
+  }
+
+  const rawType = (pickString(raw, 'padType', 'pad_type') || 'ROOFTOP_MULTIROTOR').toUpperCase();
+  const padType: VertiportPadType =
+    rawType === 'GROUND_FIXED_WING' || rawType === 'VTOL_HYBRID' ? rawType : 'ROOFTOP_MULTIROTOR';
+
+  const rawElev = Number(raw.elevationM ?? raw.elevation_m ?? 0);
+  const rawW = Number(raw.widthM ?? raw.width_m ?? (padType === 'GROUND_FIXED_WING' ? 20 : 14));
+  const rawL = Number(raw.lengthM ?? raw.length_m ?? (padType === 'GROUND_FIXED_WING' ? 180 : 14));
+  const rawYaw = Number(raw.yawDeg ?? raw.yaw_deg ?? 0);
+  const rawMaxW = Number(raw.maxUavWeightKg ?? raw.max_uav_weight_kg ?? 25);
+  const rawCap = Number(raw.capacity ?? 2);
+
+  return {
+    id: pickString(raw, 'id') || code,
+    code,
+    name,
+    padType,
+    latitude: lat,
+    longitude: lng,
+    elevationM: Number.isFinite(rawElev) ? Math.max(0, rawElev) : 0,
+    widthM: Number.isFinite(rawW) ? clampVal(rawW, 4, 500) : 14,
+    lengthM: Number.isFinite(rawL) ? clampVal(rawL, 4, 1500) : 14,
+    yawDeg: Number.isFinite(rawYaw) ? rawYaw : 0,
+    maxUavWeightKg: Number.isFinite(rawMaxW) && rawMaxW > 0 ? rawMaxW : 25,
+    capacity: Number.isFinite(rawCap) ? Math.max(1, Math.round(rawCap)) : 2,
+    address: pickString(raw, 'address') ?? null,
+    description: pickString(raw, 'description') ?? null,
+    approvalStatus: (pickString(raw, 'approvalStatus', 'approval_status') || 'APPROVED').toUpperCase(),
+  };
+}
+
+export async function fetchKhoi1Vertiports(vuongOutboundUrl?: string): Promise<Khoi1Vertiport[]> {
+  // Primary: direct call to Khối 1 (works immediately once Khối 1 adds @CrossOrigin on VertiportController)
+  // Fallback: CORS-safe read-only proxy on Khối 4 Backend (:8000/api/integration/vertiports)
+  const k1Origin = (() => {
+    if (!vuongOutboundUrl || vuongOutboundUrl.trim().length === 0) return 'http://127.0.0.1:8080';
+    try {
+      return new URL(vuongOutboundUrl).origin;
+    } catch {
+      return 'http://127.0.0.1:8080';
+    }
+  })();
+  const proxyUrl = `http://127.0.0.1:8000/api/integration/vertiports?source_origin=${encodeURIComponent(k1Origin)}`;
+  const items = await fetchJsonArray(proxyUrl);
+  const resolved = items.length > 0 ? items : await fetchJsonArray(`${k1Origin}/api/vertiports/approved`);
+  return resolved.map(normalizeKhoi1Vertiport).filter((v): v is Khoi1Vertiport => v !== null);
+}
+
 export async function fetchKhoi1Crew(vuongOutboundUrl?: string): Promise<Khoi1CrewInfo[]> {
   const items = await fetchJsonArray(resolveKhoi1Endpoint('/api/integration/crew', vuongOutboundUrl));
   return items

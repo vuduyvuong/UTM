@@ -193,7 +193,14 @@ export class TelemetrySynchronizer {
           newTrailPt.longitude
         )
       : 0;
-    const updatedTrail = jumpDistM > 250 ? [newTrailPt] : [...existingState.trail, newTrailPt];
+    const isStationaryOnPad =
+      (msg.status === 'IDLE' || msg.status === 'PREFLIGHT') && prevTrailPt && jumpDistM < 1.5;
+    const updatedTrail =
+      jumpDistM > 250
+        ? [newTrailPt]
+        : isStationaryOnPad
+        ? existingState.trail
+        : [...existingState.trail, newTrailPt];
 
     if (updatedTrail.length > this.config.maxTrailPoints) {
       updatedTrail.splice(0, updatedTrail.length - this.config.maxTrailPoints);

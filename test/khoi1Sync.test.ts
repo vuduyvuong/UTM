@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   DANANG_3D_MAP_BOUNDS,
+  DEFAULT_DANANG_VERTIPORTS,
   isInsideDaNang3DMap,
   normalizeKhoi1FlightPlan,
+  normalizeKhoi1Vertiport,
 } from '../src/services/dispatch/Khoi1SyncService';
 import { TelemetrySynchronizer } from '../src/services/synchronizer/TelemetrySynchronizer';
 import { UAVTelemetryMessage } from '../src/types/telemetry';
@@ -127,5 +129,50 @@ describe('Khối 1 Sync Normalization & UVIN Matching', () => {
       expect(wp.longitude).toBeGreaterThanOrEqual(DANANG_3D_MAP_BOUNDS.lonMin);
       expect(wp.longitude).toBeLessThanOrEqual(DANANG_3D_MAP_BOUNDS.lonMax);
     }
+  });
+
+  it('normalizes approved Khối 1 rooftop & fixed-wing Vertiports and rejects invalid GPS', () => {
+    expect(DEFAULT_DANANG_VERTIPORTS).toHaveLength(6);
+
+    const roof = normalizeKhoi1Vertiport({
+      id: 'vp-1',
+      code: 'VP-DN-ADMIN',
+      name: 'Vertiport Nóc Tháp Hành Chính Bắc',
+      padType: 'ROOFTOP_MULTIROTOR',
+      latitude: 16.066522,
+      longitude: 108.222215,
+      elevationM: 114.3,
+      widthM: 32.0,
+      lengthM: 26.0,
+      yawDeg: 175.0,
+      capacity: 2,
+      approvalStatus: 'APPROVED',
+    });
+    expect(roof).not.toBeNull();
+    expect(roof?.elevationM).toBe(114.3);
+    expect(roof?.yawDeg).toBe(175);
+    expect(roof?.padType).toBe('ROOFTOP_MULTIROTOR');
+
+    const runway = normalizeKhoi1Vertiport({
+      code: 'VP-FW-01',
+      name: 'Bãi cánh bằng bờ Đông',
+      padType: 'GROUND_FIXED_WING',
+      latitude: 16.058,
+      longitude: 108.235,
+      elevationM: 3.5,
+      widthM: 22,
+      lengthM: 240,
+    });
+    expect(runway?.padType).toBe('GROUND_FIXED_WING');
+    expect(runway?.lengthM).toBe(240);
+
+    expect(
+      normalizeKhoi1Vertiport({
+        code: 'BAD',
+        name: 'Bad GPS',
+        latitude: 199,
+        longitude: 108.22,
+      })
+    ).toBeNull();
   });
 });

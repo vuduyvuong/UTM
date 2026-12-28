@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useMonitoringStore } from '../../stores/useMonitoringStore';
-import { Search, Plane, AlertTriangle, Eye, Activity, Signal, Route } from 'lucide-react';
+import { useTacticalStore } from '../../stores/useTacticalStore';
+import { Search, Plane, AlertTriangle, Eye, Activity, Signal, Route, ShieldAlert } from 'lucide-react';
 import { computeFlightPlanSummary, formatDurationVietnamese } from '../../services/trajectory/FlightPlanTimeline';
 
 export const FlightListPanel: React.FC = () => {
@@ -21,7 +22,27 @@ export const FlightListPanel: React.FC = () => {
     setStatusFilter,
   } = useMonitoringStore();
 
+  const { conflicts, sessions, selectSession, setTacticalPanelOpen } = useTacticalStore();
+
+  const conflictingUavIds = new Set<string>();
+  conflicts.forEach((c) => {
+    conflictingUavIds.add(c.uav_a_id);
+    conflictingUavIds.add(c.uav_b_id);
+  });
+  Object.values(sessions).forEach((sess) => {
+    if (
+      sess.lifecycle_state === 'PENDING_APPROVAL' ||
+      sess.lifecycle_state === 'EXECUTING' ||
+      sess.lifecycle_state === 'APPROVED' ||
+      sess.lifecycle_state === 'NO_FEASIBLE_SOLUTION'
+    ) {
+      conflictingUavIds.add(sess.conflict.uav_a_id);
+      conflictingUavIds.add(sess.conflict.uav_b_id);
+    }
+  });
+
   const allUavs = Object.values(uavStates);
+  const conflictCount = allUavs.filter((u) => conflictingUavIds.has(u.uav_id)).length;
   const allPlans = Object.values(flightPlans).sort((a, b) => {
     const rank = { ACTIVE: 0, SCHEDULED: 1, COMPLETED: 2, CANCELLED: 3 };
     return rank[a.status] - rank[b.status];
@@ -39,9 +60,12 @@ export const FlightListPanel: React.FC = () => {
     if (statusFilter === 'FLYING') {
       return uav.status === 'FLYING';
     }
+    if (statusFilter === 'CONFLICT') {
+      return conflictingUavIds.has(uav.uav_id);
+    }
     if (statusFilter === 'ALERT') {
       const hasDeviation = uav.plan_deviation && !uav.plan_deviation.within_corridor;
-      return hasDeviation || uav.data_quality.freshness === 'STALE';
+      return hasDeviation || conflictingUavIds.has(uav.uav_id) || uav.data_quality.freshness === 'STALE';
     }
     if (statusFilter === 'STALE') {
       return uav.data_quality.freshness === 'STALE' || uav.data_quality.freshness === 'LOST';
@@ -109,26 +133,36 @@ export const FlightListPanel: React.FC = () => {
 
         {/* Status Filters (UAV tab) */}
         {sidebarTab === 'UAVS' && (
-          <div className="grid grid-cols-4 gap-1 text-[11px]">
-            {(['ALL', 'FLYING', 'ALERT', 'STALE'] as const).map((filter) => (
-              <button
-                key={filter}
-                onClick={() => setStatusFilter(filter)}
-                className={`py-1 rounded font-medium transition-all text-center ${
-                  statusFilter === filter
-                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50'
-                    : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
-                }`}
-              >
-                {filter === 'ALL'
-                  ? 'Tất cả'
-                  : filter === 'FLYING'
-                  ? 'Đang bay'
-                  : filter === 'ALERT'
-                  ? 'Cảnh báo'
-                  : 'Mất tín'}
-              </button>
-            ))}
+          <div className="grid grid-cols-5 gap-1 text-[10px]">
+            {(['ALL', 'FLYING', 'CONFLICT', 'ALERT', 'STALE'] as const).map((filter) => {
+              const isConflictTab = filter === 'CONFLICT';
+              const active = statusFilter === filter;
+              return (
+                <button
+                  key={filter}
+                  onClick={() => setStatusFilter(filter)}
+                  className={`py-1 px-0.5 rounded font-medium transition-all text-center truncate ${
+                    active
+                      ? isConflictTab
+                        ? 'bg-rose-500/25 text-rose-200 border border-rose-500/70'
+                        : 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50'
+                      : isConflictTab && conflictCount > 0
+                      ? 'bg-rose-950/60 text-rose-300 border border-rose-700/70 animate-pulse'
+                      : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
+                  }`}
+                >
+                  {filter === 'ALL'
+                    ? 'Tất cả'
+                    : filter === 'FLYING'
+                    ? 'Bay'
+                    : filter === 'CONFLICT'
+                    ? `XĐ (${conflictCount})`
+                    : filter === 'ALERT'
+                    ? 'C.Báo'
+                    : 'Mất tín'}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -143,8 +177,15 @@ export const FlightListPanel: React.FC = () => {
           ) : (
             filteredUavs.map((uav) => {
               const isSelected = selectedUavId === uav.uav_id;
+              const isConflicting = conflictingUavIds.has(uav.uav_id);
+              const isEvading = Boolean(uav.flight_mode?.toUpperCase().includes('OFFBOARD'));
               const hasDeviation = uav.plan_deviation && !uav.plan_deviation.within_corridor;
               const freshness = uav.data_quality.freshness;
+              const matchingSession = isConflicting
+                ? Object.values(sessions).find(
+                    (s) => s.conflict.uav_a_id === uav.uav_id || s.conflict.uav_b_id === uav.uav_id
+                  )
+                : undefined;
 
               return (
                 <div
@@ -154,7 +195,9 @@ export const FlightListPanel: React.FC = () => {
                     selectUav(uav.uav_id);
                   }}
                   className={`p-2.5 rounded-lg border transition-all cursor-pointer relative ${
-                    isSelected
+                    isConflicting
+                      ? 'bg-rose-950/30 border-rose-500/70 shadow-lg shadow-rose-950/40'
+                      : isSelected
                       ? 'bg-cyan-950/40 border-cyan-500/70 shadow-lg shadow-cyan-950/50'
                       : 'bg-slate-900/70 border-slate-800/80 hover:border-slate-700 hover:bg-slate-900'
                   }`}
@@ -216,6 +259,21 @@ export const FlightListPanel: React.FC = () => {
                     </div>
                   </div>
 
+                  {(isConflicting || isEvading) && (
+                    <div className="flex items-center gap-1.5 flex-wrap mb-1.5">
+                      {isConflicting && (
+                        <span className="inline-flex items-center gap-1 text-[9px] font-bold text-rose-200 bg-rose-600/30 border border-rose-500/60 px-1.5 py-0.5 rounded">
+                          <ShieldAlert className="w-2.5 h-2.5" /> XUNG ĐỘT
+                        </span>
+                      )}
+                      {isEvading && (
+                        <span className="inline-flex items-center gap-1 text-[9px] font-bold text-amber-200 bg-amber-600/30 border border-amber-500/60 px-1.5 py-0.5 rounded">
+                          <Activity className="w-2.5 h-2.5" /> ĐANG NÉ (K5)
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {hasDeviation && (
                     <div className="text-[10px] text-amber-300 bg-amber-950/50 border border-amber-800/80 px-2 py-1 rounded flex items-center gap-1 mb-2">
                       <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
@@ -223,22 +281,39 @@ export const FlightListPanel: React.FC = () => {
                     </div>
                   )}
 
-                  <div className="flex items-center justify-between pt-1 border-t border-slate-800/70">
+                  <div className="flex items-center justify-between pt-1 border-t border-slate-800/70 gap-1">
                     <span className="text-[10px] text-slate-500 font-mono">
                       Seq #{uav.data_quality.last_sequence}
                     </span>
 
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        selectPlan(null);
-                        focusUav(uav.uav_id);
-                      }}
-                      className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium bg-slate-800 hover:bg-cyan-600 hover:text-white text-slate-300 rounded border border-slate-700 transition-all"
-                    >
-                      <Eye className="w-3 h-3" />
-                      <span>Theo dõi 3D</span>
-                    </button>
+                    <div className="flex items-center gap-1">
+                      {matchingSession && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectPlan(null);
+                            focusUav(uav.uav_id);
+                            selectSession(matchingSession.session_id);
+                            setTacticalPanelOpen(true);
+                          }}
+                          className="flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold bg-rose-600/25 hover:bg-rose-600 text-rose-200 hover:text-white rounded border border-rose-500/60 transition-all"
+                        >
+                          <ShieldAlert className="w-3 h-3" />
+                          <span>Xem XĐ</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          selectPlan(null);
+                          focusUav(uav.uav_id);
+                        }}
+                        className="flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium bg-slate-800 hover:bg-cyan-600 hover:text-white text-slate-300 rounded border border-slate-700 transition-all"
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>Theo dõi 3D</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               );

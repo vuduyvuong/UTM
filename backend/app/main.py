@@ -8,11 +8,13 @@ Responsibilities:
 Note: Tactical conflict detection & resolution runs exclusively in the standalone Khối 5 service (`utm-tactical`, port 8002).
 """
 
+import json
 import os
+import urllib.request
 from pathlib import Path
 from typing import Iterable, Optional
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 
@@ -90,6 +92,25 @@ app.add_middleware(
 
 app.include_router(flight_plan_router)
 app.include_router(telemetry_relay_router)
+
+
+@app.get("/api/integration/vertiports")
+def proxy_approved_vertiports(
+    source_origin: Optional[str] = Query(default=None, description="Khối 1 origin URL (default http://127.0.0.1:8080)")
+):
+    """
+    CORS-safe read-only proxy to Khối 1 `GET /api/vertiports/approved`.
+    Khối 1's VertiportController currently omits `@CrossOrigin`, so browser requests from `:3000`
+    go through Khối 4 Backend (`:8000`) cleanly.
+    """
+    base = (source_origin or os.getenv("KHOI1_BASE_URL") or "http://127.0.0.1:8080").rstrip("/")
+    target = f"{base}/api/vertiports/approved"
+    try:
+        with urllib.request.urlopen(target, timeout=3.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return data if isinstance(data, list) else []
+    except Exception:
+        return []
 
 
 @app.get("/")

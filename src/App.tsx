@@ -63,7 +63,7 @@ export const App: React.FC = () => {
   return (
     <div className="w-screen h-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden font-sans select-none">
       {/* 1. Header Navigation & Simulation Bar */}
-      <TopBar onOpenUserView={() => setViewMode('USER_TRACKER')} />
+      <TopBar />
 
       {/* 2. Main Work Area: Left Panel, 3D Center Viewport, Right Panel */}
       <div className="flex-1 flex overflow-hidden relative">
