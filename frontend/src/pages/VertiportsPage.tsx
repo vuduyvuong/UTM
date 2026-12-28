@@ -248,7 +248,7 @@ export function VertiportsPage({
   me: UserAccount
   onDataChanged?: () => void
 }) {
-  const isStaff = me.role === 'ADMIN' || me.role === 'MANAGER'
+  const isStaff = me.role === 'MANAGER'
   const [rows, setRows] = React.useState<VertiportRow[]>([])
   const [loading, setLoading] = React.useState(true)
   const [keyword, setKeyword] = React.useState('')

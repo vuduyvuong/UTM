@@ -18,11 +18,11 @@ import java.util.*;
 @RestController
 @RequestMapping("/api")
 public class RoleController {
-    private final UtmService service;
+    private final RoleService service;
     private final QueryService queries;
     private final AuthService auth;
 
-    public RoleController(UtmService service, QueryService queries, AuthService auth) {
+    public RoleController(RoleService service, QueryService queries, AuthService auth) {
         this.service = service;
         this.queries = queries;
         this.auth = auth;
@@ -38,14 +38,13 @@ public class RoleController {
     })
     public PageResponse<RoleResponse> roles(@Parameter(hidden = true) @RequestParam Map<String, String> params,
             @Parameter(hidden = true) HttpSession session) {
-        auth.requireAccount(session);
-        return queries.roles(params).map(RoleResponse::from);
+        return queries.roles(params, auth.requireAccount(session)).map(RoleResponse::from);
     }
 
     @GetMapping("/roles/{id}")
     @Operation(tags = { "Vai trò" }, summary = "Xem vai trò", description = "Tài khoản đã đăng nhập.")
     public RoleResponse role(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
-        auth.requireAccount(session);
+        auth.requireAdmin(auth.requireAccount(session));
         return RoleResponse.from(service.role(id));
     }
 

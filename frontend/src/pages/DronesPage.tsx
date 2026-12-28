@@ -113,7 +113,6 @@ const SORT_LABELS: Record<string, string> = {
 }
 
 export function DronesPage({ me, onDataChanged }: DronesPageProps) {
-  const isAdmin = me.role === 'ADMIN'
   const isManager = me.role === 'MANAGER'
   const isOperator = me.role === 'OPERATOR'
 
@@ -409,10 +408,10 @@ export function DronesPage({ me, onDataChanged }: DronesPageProps) {
       canApproveUvin: isManager && active && reg !== 'APPROVED',
       canRejectUvin: isManager && active && reg === 'PENDING',
       canRevokeUvin: isManager && active && reg === 'APPROVED',
-      canApproveDelete: isAdmin && active && !!row.deleteRequested,
-      canRejectDelete: isAdmin && active && !!row.deleteRequested,
-      canApproveRestore: isAdmin && !active && !!row.restoreRequested,
-      canRejectRestore: isAdmin && !active && !!row.restoreRequested,
+      canApproveDelete: isManager && active && !!row.deleteRequested,
+      canRejectDelete: isManager && active && !!row.deleteRequested,
+      canApproveRestore: isManager && !active && !!row.restoreRequested,
+      canRejectRestore: isManager && !active && !!row.restoreRequested,
     }
   }
 

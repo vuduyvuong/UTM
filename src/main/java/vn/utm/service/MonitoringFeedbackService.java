@@ -32,7 +32,7 @@ public class MonitoringFeedbackService {
     private final FlightPlanRepository flights;
     private final MonitoringDecisionRepository decisionsRepo;
     private final SystemLogRepository logs;
-    private final UtmService utm;
+    private final FlightPlanService flightPlans;
     private final AuthService auth;
     private final ObjectMapper mapper;
 
@@ -50,14 +50,14 @@ public class MonitoringFeedbackService {
             FlightPlanRepository flights,
             MonitoringDecisionRepository decisionsRepo,
             SystemLogRepository logs,
-            UtmService utm,
+            FlightPlanService flightPlans,
             AuthService auth,
             ObjectMapper mapper) {
         this.recallService = recallService;
         this.flights = flights;
         this.decisionsRepo = decisionsRepo;
         this.logs = logs;
-        this.utm = utm;
+        this.flightPlans = flightPlans;
         this.auth = auth;
         this.mapper = mapper;
     }
@@ -167,8 +167,8 @@ public class MonitoringFeedbackService {
         boolean isOperator = "OPERATOR".equals(role);
         boolean isOwner = flight.getOperator().getId().equals(actor.getId());
         if ("REVOKE".equals(action)) {
-            if (auth != null) auth.requireAdmin(actor);
-            else if (!"ADMIN".equals(role)) throw new SecurityException("Chỉ ADMIN mới có quyền thu hồi phép bay");
+            if (auth != null) auth.requireManager(actor);
+            else if (!"MANAGER".equals(role)) throw new SecurityException("Chỉ MANAGER mới có quyền thu hồi phép bay");
         } else if (!isOperator || !isOwner) {
             if (auth != null) auth.deny();
             else throw new SecurityException("Chỉ OPERATOR chủ kế hoạch mới có quyền chấp nhận điều phối");
@@ -193,8 +193,8 @@ public class MonitoringFeedbackService {
         }
 
         if ("ACCEPT".equals(action)) {
-            if (utm != null && flight.getStatus() == FlightStatus.APPROVED) {
-                utm.status(flight.getId(), FlightStatus.ACTIVE, "[Chấp nhận điều phối Khối 4] " + summaryNote, actor);
+            if (flightPlans != null && flight.getStatus() == FlightStatus.APPROVED) {
+                flightPlans.status(flight.getId(), FlightStatus.ACTIVE, "[Chấp nhận điều phối Khối 4] " + summaryNote, actor);
             }
             recordSystemLog(actor, "MONITORING_DECISION_ACCEPTED", flight.getId() + ":" + summaryNote);
             if (dbEntity != null) {
@@ -208,15 +208,15 @@ public class MonitoringFeedbackService {
             if (note == null) {
                 throw new IllegalArgumentException("Vui lòng nhập lý do khi thu hồi phép bay");
             }
-            if (utm != null) {
-                utm.revoke(flight.getId(), note, actor);
+            if (flightPlans != null) {
+                flightPlans.revoke(flight.getId(), note, actor);
             }
             recordSystemLog(actor, "MONITORING_DECISION_REVOKED", flight.getId() + ":" + note);
             if (dbEntity != null) {
-                dbEntity.setHandlingStatus("ADMIN_INTERVENED");
+                dbEntity.setHandlingStatus("MANAGER_INTERVENED");
                 dbEntity.setHandlingNote(truncate(note, 500));
             } else {
-                memEntry.put("handlingStatus", "ADMIN_INTERVENED");
+                memEntry.put("handlingStatus", "MANAGER_INTERVENED");
                 memEntry.put("handlingNote", note);
             }
         }

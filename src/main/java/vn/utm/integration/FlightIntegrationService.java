@@ -110,12 +110,12 @@ public class FlightIntegrationService {
         if (!flight.isActive() || flight.getDeletedAt() != null)
             throw new IllegalArgumentException("Kế hoạch đã ngừng hiệu lực");
         if (delivery.getEventType().equals("flightplan.accepted")) requireAccepted(flight);
-        else if (flight.getStatus() != delivery.getFlightStatus())
+        else if (!deliveryMatchesCurrentPlan(delivery, flight))
             throw new IllegalArgumentException("Bản tin đã cũ so với trạng thái kế hoạch hiện tại");
         boolean liveHttp = mode.equals("http") && isHttpTargetSupported(delivery.getTarget());
         if (delivery.getStatus() == DeliveryStatus.DELIVERED
                 || (delivery.getStatus() == DeliveryStatus.MOCK_DELIVERED && !liveHttp)) return delivery;
-        if (liveHttp && flight.getStatus() != delivery.getFlightStatus())
+        if (liveHttp && !deliveryMatchesCurrentPlan(delivery, flight))
             throw new IllegalArgumentException("Bản tin đã cũ so với trạng thái kế hoạch hiện tại");
         if (!liveHttp && delivery.getEventType().equals("flightplan.accepted") && !flight.getStartTime().isAfter(Instant.now()))
             throw new IllegalArgumentException("Kế hoạch đã qua giờ cất cánh; không gửi lại bản tin chấp thuận cũ");
@@ -134,6 +134,11 @@ public class FlightIntegrationService {
             throw new IllegalArgumentException("Chỉ xuất hoặc gửi lại kế hoạch còn hiệu lực đã được duyệt");
     }
 
+    private boolean deliveryMatchesCurrentPlan(IntegrationDelivery delivery, FlightPlan flight) {
+        return flight.getStatus() == delivery.getFlightStatus()
+                || (delivery.getEventType().equals("flightplan.cancelled") && flight.getStatus() == FlightStatus.PENDING);
+    }
+
     private boolean isHttpTargetSupported(IntegrationTarget target) {
         return target == IntegrationTarget.MONITORING
                 || (target == IntegrationTarget.SIMULATION && monitoring.supportsTarget(target));
@@ -148,7 +153,7 @@ public class FlightIntegrationService {
         if (!isHttpTargetSupported(delivery.getTarget())
                 || !Set.of(DeliveryStatus.PENDING, DeliveryStatus.FAILED).contains(delivery.getStatus())
                 || delivery.getAttempts() >= MonitoringDeliveryWorker.MAX_ATTEMPTS) return;
-        if (!flight.isActive() || flight.getDeletedAt() != null || flight.getStatus() != delivery.getFlightStatus()) {
+        if (!flight.isActive() || flight.getDeletedAt() != null || !deliveryMatchesCurrentPlan(delivery, flight)) {
             delivery.setStatus(DeliveryStatus.SUPERSEDED);
             delivery.setLastError("Bản tin đã được thay thế bởi trạng thái kế hoạch mới hơn");
             return;

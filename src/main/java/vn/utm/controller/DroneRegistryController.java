@@ -14,10 +14,10 @@ import vn.utm.service.*;
 @RequestMapping("/api/drones")
 @Tag(name = "UAV", description = "Thẩm định định danh UAV (UVIN) cho Manager.")
 public class DroneRegistryController {
-    private final UtmService service;
+    private final DroneService service;
     private final AuthService auth;
 
-    public DroneRegistryController(UtmService service, AuthService auth) {
+    public DroneRegistryController(DroneService service, AuthService auth) {
         this.service = service;
         this.auth = auth;
     }
@@ -36,6 +36,7 @@ public class DroneRegistryController {
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("Trạng thái thẩm định không hợp lệ");
         }
-        return DroneResponse.from(service.reviewDrone(id, status, body.get("reviewNote"), auth.requireAccount(session)));
+        return DroneResponse
+                .from(service.reviewDrone(id, status, body.get("reviewNote"), auth.requireAccount(session)));
     }
 }

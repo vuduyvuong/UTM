@@ -62,7 +62,7 @@ public class QueryService {
     }
 
     public PageResponse<UserAccount> users(Map<String, String> params, UserAccount actor) {
-        auth.requireStaff(actor);
+        auth.requireAdmin(actor);
         Specification<UserAccount> spec = active(params);
         if (params.containsKey("keyword")) {
             String keyword = "%" + params.get("keyword").toLowerCase(Locale.ROOT) + "%";
@@ -76,13 +76,16 @@ public class QueryService {
         return PageResponse.from(users.findAll(spec, pageable(params, Set.of("createdAt", "updatedAt", "username", "fullName", "email"))));
     }
 
-    public PageResponse<Role> roles(Map<String, String> params) {
+    public PageResponse<Role> roles(Map<String, String> params, UserAccount actor) {
+        auth.requireAdmin(actor);
         return PageResponse.from(roles.findAll(active(params), pageable(params, Set.of("createdAt", "updatedAt", "code", "name"))));
     }
 
     public PageResponse<Drone> drones(Map<String, String> params, UUID ownerId, String serialNumber, UserAccount actor) {
+        boolean isManager = "MANAGER".equals(actor.getRole().getCode());
+        if (!isManager) auth.requireOperator(actor);
         Specification<Drone> spec = active(params);
-        if (!auth.isStaff(actor)) spec = spec.and((root, query, cb) -> cb.equal(root.get("owner").get("id"), actor.getId()));
+        if (!isManager) spec = spec.and((root, query, cb) -> cb.equal(root.get("owner").get("id"), actor.getId()));
         if (ownerId != null) {
             auth.requireOwner(ownerId, actor);
             spec = spec.and((root, query, cb) -> cb.equal(root.get("owner").get("id"), ownerId));
@@ -100,8 +103,11 @@ public class QueryService {
     }
 
     public PageResponse<FlightPlan> flights(Map<String, String> params, UUID operatorId, boolean approvedOrActive, UserAccount actor) {
+        boolean isManager = "MANAGER".equals(actor.getRole().getCode());
+        boolean isAdmin = "ADMIN".equals(actor.getRole().getCode());
+        if (!isManager && !isAdmin) auth.requireOperator(actor);
         Specification<FlightPlan> spec = active(params);
-        if (!auth.isStaff(actor)) spec = spec.and((root, query, cb) -> cb.equal(root.get("operator").get("id"), actor.getId()));
+        if (!isManager && !isAdmin) spec = spec.and((root, query, cb) -> cb.equal(root.get("operator").get("id"), actor.getId()));
         if (operatorId != null) {
             auth.requireOwner(operatorId, actor);
             spec = spec.and((root, query, cb) -> cb.equal(root.get("operator").get("id"), operatorId));
@@ -131,7 +137,7 @@ public class QueryService {
     }
 
     public PageResponse<SystemLog> logs(Map<String, String> params, UUID userId, String actionType, UserAccount actor) {
-        auth.requireStaff(actor);
+        auth.requireAdmin(actor);
         Specification<SystemLog> spec = logSpec(params, userId, actionType);
         return PageResponse.from(logs.findAll(spec, pageable(params, Set.of("createdAt", "updatedAt", "actionType"))));
     }
@@ -191,7 +197,7 @@ public class QueryService {
     }
 
     public Map<String, Object> logSummary(UserAccount actor) {
-        auth.requireStaff(actor);
+        auth.requireAdmin(actor);
         List<SystemLog> all = logs.findAll((r, q, cb) -> cb.and(cb.isTrue(r.get("active")), cb.isNull(r.get("deletedAt"))));
         Map<String, Long> byAction = new TreeMap<>();
         for (SystemLog entry : all) {
@@ -204,7 +210,7 @@ public class QueryService {
     }
 
     public String exportLogsCsv(Map<String, String> params, UserAccount actor) {
-        auth.requireStaff(actor);
+        auth.requireAdmin(actor);
         List<SystemLog> rows = logs.findAll(logSpec(params, null, null),
                 Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by("id")));
         StringBuilder sb = new StringBuilder("\uFEFF");
@@ -231,8 +237,11 @@ public class QueryService {
     }
 
     public String exportFlightsCsv(UserAccount actor) {
+        boolean isManager = "MANAGER".equals(actor.getRole().getCode());
+        boolean isAdmin = "ADMIN".equals(actor.getRole().getCode());
+        if (!isManager && !isAdmin) auth.requireOperator(actor);
         Specification<FlightPlan> spec = (root, query, cb) -> cb.and(cb.isTrue(root.get("active")), cb.isNull(root.get("deletedAt")));
-        if (!auth.isStaff(actor)) {
+        if (!isManager && !isAdmin) {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("operator").get("id"), actor.getId()));
         }
         List<FlightPlan> rows = flights.findAll(spec, Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by("id")));

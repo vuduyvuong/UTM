@@ -36,7 +36,9 @@ public class CrewService {
 
     @Transactional(readOnly = true)
     public PageResponse<CrewMember> list(Map<String, String> params, UUID operatorId, UserAccount actor) {
-        if (operatorId != null) auth.requireOwner(operatorId, actor);
+        boolean isManager = "MANAGER".equals(actor.getRole().getCode());
+        if (!isManager) auth.requireOperator(actor);
+        if (operatorId != null && !isManager) auth.requireOwner(operatorId, actor);
         int page = Integer.parseInt(params.getOrDefault("page", "0"));
         int size = Integer.parseInt(params.getOrDefault("size", "10"));
         if (page < 0 || size < 1 || size > 100) throw new IllegalArgumentException("page >= 0, size từ 1 đến 100");
@@ -57,7 +59,7 @@ public class CrewService {
                 ? cb.and(cb.isTrue(root.get("active")), cb.isNull(root.get("deletedAt")))
                 : cb.isFalse(root.get("active"));
 
-        UUID scopedOperatorId = auth.isStaff(actor) ? operatorId : actor.getId();
+        UUID scopedOperatorId = isManager ? operatorId : actor.getId();
         if (scopedOperatorId != null) {
             spec = spec.and((root, query, cb) -> cb.equal(root.get("operator").get("id"), scopedOperatorId));
         }
@@ -76,7 +78,10 @@ public class CrewService {
     public CrewMember get(UUID id, UserAccount actor) {
         CrewMember member = crew.findById(id)
                 .orElseThrow(() -> new NoSuchElementException("Không tìm thấy nhân sự điều khiển drone"));
-        auth.requireOwner(member.getOperator().getId(), actor);
+        if (!"MANAGER".equals(actor.getRole().getCode())) {
+            auth.requireOperator(actor);
+            if (!member.getOperator().getId().equals(actor.getId())) auth.deny();
+        }
         return member;
     }
 
@@ -136,7 +141,7 @@ public class CrewService {
     }
 
     public CrewMember rejectDeleteRequest(UUID id, UserAccount actor) {
-        auth.requireAdmin(actor);
+        auth.requireManager(actor);
         CrewMember member = get(id, actor);
         if (!member.isActive() || member.getDeletedAt() != null)
             throw new NoSuchElementException("Nhân sự đã ngừng hoạt động");
@@ -170,7 +175,7 @@ public class CrewService {
     }
 
     public CrewMember rejectRestoreRequest(UUID id, UserAccount actor) {
-        auth.requireAdmin(actor);
+        auth.requireManager(actor);
         CrewMember member = get(id, actor);
         if (member.isActive() && member.getDeletedAt() == null)
             throw new IllegalArgumentException("Nhân sự đang hoạt động");
@@ -181,7 +186,7 @@ public class CrewService {
     }
 
     public CrewMember changeActive(UUID id, boolean restore, UserAccount actor) {
-        auth.requireAdmin(actor);
+        auth.requireManager(actor);
         CrewMember member = get(id, actor);
         if (restore) {
             if (member.isActive() && member.getDeletedAt() == null)

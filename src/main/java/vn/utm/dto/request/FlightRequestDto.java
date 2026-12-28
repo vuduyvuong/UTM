@@ -17,14 +17,25 @@ public record FlightRequestDto(
         @Schema(description = "UUID nhân sự điều khiển (Crew) trực thuộc doanh nghiệp (tùy chọn)")
         java.util.UUID crewMemberId,
         @Schema(description = "Mã chứng chỉ gán cho chuyến bay (tùy chọn; mặc định lấy theo nhân sự Crew nếu có)")
-        @Size(max = 100) String certificateCode) {
+        @Size(max = 100) String certificateCode,
+        @Schema(description = "UUID sân đáp đã duyệt dùng làm điểm đi (tùy chọn)")
+        java.util.UUID departureVertiportId,
+        @Schema(description = "UUID sân đáp đã duyệt dùng làm điểm đến (tùy chọn)")
+        java.util.UUID destinationVertiportId) {
+    public FlightRequestDto(java.util.UUID droneId, java.time.Instant startTime,
+                            java.time.Instant endTime, String trajectoryJson,
+                            String departureName, String destinationName,
+                            java.util.UUID crewMemberId, String certificateCode) {
+        this(droneId, startTime, endTime, trajectoryJson, departureName, destinationName,
+                crewMemberId, certificateCode, null, null);
+    }
     public FlightRequestDto(java.util.UUID droneId, java.time.Instant startTime,
                             java.time.Instant endTime, String trajectoryJson) {
-        this(droneId, startTime, endTime, trajectoryJson, null, null, null, null);
+        this(droneId, startTime, endTime, trajectoryJson, null, null, null, null, null, null);
     }
     public FlightRequestDto(java.util.UUID droneId, java.time.Instant startTime,
                             java.time.Instant endTime, String trajectoryJson,
                             String departureName, String destinationName) {
-        this(droneId, startTime, endTime, trajectoryJson, departureName, destinationName, null, null);
+        this(droneId, startTime, endTime, trajectoryJson, departureName, destinationName, null, null, null, null);
     }
 }

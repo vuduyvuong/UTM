@@ -18,12 +18,12 @@ import java.util.*;
 @RestController
 @RequestMapping("/api")
 public class FlightController {
-    private final UtmService service;
+    private final FlightPlanService service;
     private final QueryService queries;
     private final AuthService auth;
     private final FlightTrajectoryRecallService recallService;
 
-    public FlightController(UtmService service, QueryService queries, AuthService auth,
+    public FlightController(FlightPlanService service, QueryService queries, AuthService auth,
             FlightTrajectoryRecallService recallService) {
         this.service = service;
         this.queries = queries;
@@ -40,9 +40,16 @@ public class FlightController {
         return FlightPlanResponse.from(service.createFlight(request, auth.requireAccount(session)));
     }
 
+    @PutMapping("/flights/{id}")
+    @Operation(tags = { "Kế hoạch bay" }, summary = "Sửa kế hoạch trước khi bay", description = "Chủ kế hoạch OPERATOR sửa khi PENDING hoặc APPROVED và chưa tới giờ cất cánh. Sửa kế hoạch đã duyệt sẽ đưa về PENDING để MANAGER duyệt lại.")
+    public FlightPlanResponse updateFlight(@PathVariable UUID id, @Valid @RequestBody FlightRequestDto request,
+            @Parameter(hidden = true) HttpSession session) {
+        return FlightPlanResponse.from(service.updateFlight(id, request, auth.requireAccount(session)));
+    }
+
     @PutMapping("/flights/{id}/status")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Xét duyệt hoặc cập nhật trạng thái", description = "Chỉ ADMIN duyệt/từ chối PENDING (bắt buộc lý do khi từ chối). OPERATOR chủ sở hữu (hoặc ADMIN) cập nhật APPROVED → ACTIVE → COMPLETED. Khi duyệt tạo bản tin bàn giao.")
+            "Kế hoạch bay" }, summary = "Xét duyệt hoặc cập nhật trạng thái", description = "MANAGER duyệt/từ chối PENDING (bắt buộc lý do khi từ chối) và điều hành kế hoạch. OPERATOR chủ sở hữu có thể kích hoạt/kết thúc chuyến bay của mình. Khi duyệt tạo bản tin bàn giao.")
     public FlightPlanResponse flightStatus(@PathVariable UUID id, @Valid @RequestBody StatusRequest request,
             @Parameter(hidden = true) HttpSession session) {
         return FlightPlanResponse
@@ -51,7 +58,7 @@ public class FlightController {
 
     @PutMapping("/flights/{id}/revoke")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Thu hồi phép bay đã duyệt", description = "Chỉ ADMIN (bắt buộc lý do). Thu hồi kế hoạch APPROVED/ACTIVE (ví dụ khi có UVR khẩn cấp) và phát bản tin hủy sang mô phỏng/giám sát.")
+            "Kế hoạch bay" }, summary = "Thu hồi phép bay đã duyệt", description = "Chỉ MANAGER (bắt buộc lý do). Thu hồi kế hoạch APPROVED/ACTIVE (ví dụ khi có UVR khẩn cấp) và phát bản tin hủy sang mô phỏng/giám sát.")
     public FlightPlanResponse revoke(@PathVariable UUID id,
             @RequestBody(required = false) Map<String, String> body,
             @Parameter(hidden = true) HttpSession session) {
@@ -78,14 +85,14 @@ public class FlightController {
 
     @PutMapping("/flights/{id}/restore")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Khôi phục bản ghi kế hoạch", description = "Chỉ ADMIN. Chỉ bỏ xóa mềm, không thay đổi trạng thái phê duyệt.")
+            "Kế hoạch bay" }, summary = "Khôi phục bản ghi kế hoạch", description = "Chỉ MANAGER. Chỉ bỏ xóa mềm, không thay đổi trạng thái phê duyệt.")
     public FlightPlanResponse restoreFlight(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         return FlightPlanResponse.from(service.restoreFlight(id, auth.requireAccount(session)));
     }
 
     @GetMapping("/flights")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Tra cứu kế hoạch bay", description = "OPERATOR chỉ thấy kế hoạch của mình; ADMIN/MANAGER thấy toàn hệ thống.")
+            "Kế hoạch bay" }, summary = "Tra cứu kế hoạch bay", description = "OPERATOR chỉ thấy kế hoạch của mình; MANAGER thấy toàn hệ thống.")
     @Parameters({
             @Parameter(name = "page", in = ParameterIn.QUERY, description = "Trang bắt đầu từ 0", schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
             @Parameter(name = "size", in = ParameterIn.QUERY, description = "Số bản ghi mỗi trang", schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),
@@ -100,14 +107,14 @@ public class FlightController {
 
     @GetMapping("/flights/{id}")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Xem kế hoạch bay", description = "Chủ kế hoạch hoặc ADMIN/MANAGER.")
+            "Kế hoạch bay" }, summary = "Xem kế hoạch bay", description = "Chủ kế hoạch, MANAGER hoặc ADMIN chỉ đọc để đối soát.")
     public FlightPlanResponse flight(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         return FlightPlanResponse.from(service.flight(id, auth.requireAccount(session)));
     }
 
     @GetMapping("/flights/operator/{operatorId}")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Tra cứu theo người vận hành", description = "Chính người vận hành hoặc ADMIN/MANAGER.")
+            "Kế hoạch bay" }, summary = "Tra cứu theo người vận hành", description = "Chính người vận hành hoặc MANAGER.")
     @Parameters({
             @Parameter(name = "page", in = ParameterIn.QUERY, description = "Trang bắt đầu từ 0", schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
             @Parameter(name = "size", in = ParameterIn.QUERY, description = "Số bản ghi mỗi trang", schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),
@@ -139,7 +146,7 @@ public class FlightController {
 
     @GetMapping(value = "/flights/export.csv", produces = "text/csv; charset=utf-8")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Xuất báo cáo lịch sử bay CSV", description = "ADMIN/MANAGER xuất toàn hệ thống; OPERATOR chỉ xuất các chuyến bay của mình.")
+            "Kế hoạch bay" }, summary = "Xuất báo cáo lịch sử bay CSV", description = "MANAGER xuất báo cáo vận hành toàn hệ thống; ADMIN xuất phục vụ đối soát kỹ thuật; OPERATOR chỉ xuất chuyến bay của mình.")
     public ResponseEntity<String> exportFlightsCsv(@Parameter(hidden = true) HttpSession session) {
         String csv = queries.exportFlightsCsv(auth.requireAccount(session));
         return ResponseEntity.ok()
@@ -150,7 +157,7 @@ public class FlightController {
 
     @GetMapping("/flights/{id}/trajectory-history")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Xem lịch sử hành trình Recall", description = "Chủ kế hoạch hoặc ADMIN/MANAGER. Trả về quỹ đạo dự kiến, danh sách snapshot theo chu kỳ và tỷ lệ nén RDP.")
+            "Kế hoạch bay" }, summary = "Xem lịch sử hành trình Recall", description = "Chủ kế hoạch, MANAGER hoặc ADMIN chỉ đọc phục vụ đối soát. Trả về quỹ đạo dự kiến, danh sách snapshot theo chu kỳ và tỷ lệ nén RDP.")
     public Map<String, Object> trajectoryHistory(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         FlightPlan flight = service.flight(id, auth.requireAccount(session));
         return recallService.getHistory(flight);

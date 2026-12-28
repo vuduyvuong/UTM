@@ -18,7 +18,7 @@ public class OpenApiConfiguration {
                                 + "Để thử API, thực hiện POST /api/auth/login hoặc /api/auth/register bằng Try it out trước. "
                                 + "Trình duyệt tự gửi cookie phiên JSESSIONID cho các yêu cầu tiếp theo trên cùng địa chỉ. "
                                 + "Không cần nhập token hoặc cookie vào nút Authorize. "
-                                + "Chỉ ADMIN duyệt/từ chối kế hoạch; MANAGER điều hành kế hoạch đã duyệt. "
+                                + "MANAGER duyệt/từ chối và điều hành kế hoạch; OPERATOR thực thi kế hoạch của mình. "
                                 + "Thời gian API trả UTC; thời gian không có offset được hiểu là UTC+7. "
                                 + "Các thao tác Try it out thay đổi dữ liệu của database ứng dụng đang kết nối."))
                 .components(new Components().addSecuritySchemes("sessionCookie", new SecurityScheme()

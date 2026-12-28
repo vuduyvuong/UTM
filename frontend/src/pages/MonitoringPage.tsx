@@ -24,12 +24,13 @@ interface MonitoringPageProps {
 const HANDLING_LABELS: Record<string, { status: string; label: string }> = {
   PENDING_ACTION: { status: 'PENDING', label: 'Chờ xử lý' },
   OPERATOR_ACCEPTED: { status: 'APPROVED', label: 'Operator đã chấp nhận' },
-  ADMIN_INTERVENED: { status: 'COMPLETED', label: 'Admin đã can thiệp' },
+  ADMIN_INTERVENED: { status: 'COMPLETED', label: 'Manager đã can thiệp' },
+  MANAGER_INTERVENED: { status: 'COMPLETED', label: 'Manager đã can thiệp' },
 }
 
 export function MonitoringPage({ me }: MonitoringPageProps) {
   const isOperator = me.role === 'OPERATOR'
-  const isAdmin = me.role === 'ADMIN'
+  const isManager = me.role === 'MANAGER'
   const [feed, setFeed] = React.useState<MonitoringFeed | null>(null)
   const [statusError, setStatusError] = React.useState('')
   const [mySerials, setMySerials] = React.useState<Set<string>>(() => new Set())
@@ -278,7 +279,7 @@ export function MonitoringPage({ me }: MonitoringPageProps) {
                           isPendingAction,
                       )
                       const canAdminRevoke = Boolean(
-                        dec.decisionId && linked && isAdmin && isMutableFlight && isPendingAction,
+                        dec.decisionId && linked && isManager && isMutableFlight && isPendingAction,
                       )
                       const busy = busyDecisionId === dec.decisionId
 

@@ -122,9 +122,9 @@ Copy-Item application-local.properties.example application-local.properties
 
 | Vai trò | Tài khoản mẫu | Quyền hạn chính |
 | --- | --- | --- |
-| `OPERATOR` | Tự đăng ký trên web | Quản lý UAV của mình, nộp/kích hoạt/hoàn tất/hủy kế hoạch bay, xem nhật ký riêng, xuất CSV, xem telemetry thuộc phạm vi `OWN_ONLY` |
-| `MANAGER` | `manager` / `manager123@sky` | Quản lý Geozone tĩnh/động (`NFZ`, `RESTRICTED`, `TFR_UVR`), theo dõi toàn hệ thống (`ALL_SYSTEM`), xem nhật ký & tích hợp |
-| `ADMIN` | `admin` / `admin123@sky` | Duyệt/từ chối/thu hồi kế hoạch bay, quản lý người dùng & vai trò, gửi lại bản tin tích hợp |
+| `OPERATOR` | Tự đăng ký trên web | Quản lý UAV, Crew và kế hoạch bay của mình; chọn sân đáp đã duyệt làm điểm đi/đến; theo dõi telemetry thuộc phạm vi `OWN_ONLY` |
+| `MANAGER` | `manager` / `manager123@sky` | Quản lý vận hành bay: duyệt UAV, Crew, sân đáp và kế hoạch bay; quản lý Geozone/ngưỡng an toàn; theo dõi toàn hệ thống (`ALL_SYSTEM`) |
+| `ADMIN` | `admin` / `admin123@sky` | Quản lý người dùng, vai trò, nhật ký và hạ tầng tích hợp; chỉ đọc lịch sử/telemetry phục vụ đối soát kỹ thuật |
 
 | Nhóm | Endpoint chính |
 | --- | --- |

@@ -153,9 +153,7 @@ export function AppShell({
       },
       flights: {
         id: 'flights',
-        label: isAdmin
-          ? 'Duyệt kế hoạch bay'
-          : isManager
+        label: isManager
             ? 'Giám sát kế hoạch bay'
             : 'Kế hoạch bay của tôi',
         icon: Plane,
@@ -215,27 +213,20 @@ export function AppShell({
     if (isManager) {
       return [
         'drones',
-        'users',
+        'crew',
         'vertiports',
         'geozones',
         'safety',
         'flights',
         'monitoring',
         'recall',
-        'logs',
-        'integrations',
         'profile',
       ].map((id) => map[id as TabId])
     }
     if (isAdmin) {
       return [
-        'drones',
         'users',
         'roles',
-        'vertiports',
-        'geozones',
-        'safety',
-        'flights',
         'monitoring',
         'recall',
         'logs',
@@ -253,9 +244,7 @@ export function AppShell({
     const titles: Record<TabId, string> = {
       drones: isStaff ? 'Quản lý phương tiện' : 'Phương tiện',
       crew: 'Nhân sự Crew',
-      flights: isAdmin
-        ? 'Duyệt và thu hồi phép bay'
-        : isManager
+      flights: isManager
           ? 'Giám sát & Hậu kiểm kế hoạch bay'
           : 'Kế hoạch bay của tôi',
       vertiports: 'Sân đáp UAV (Vertiports)',
@@ -274,9 +263,7 @@ export function AppShell({
         ? 'Tra cứu toàn bộ UAV trong hệ thống.'
         : 'Khai báo hồ sơ UAV trước khi lập kế hoạch bay.',
       crew: 'Quản lý danh sách người điều khiển drone và chứng chỉ cơ bản của Doanh nghiệp.',
-      flights: isAdmin
-        ? 'Xét duyệt, từ chối hoặc thu hồi phép bay.'
-        : isManager
+      flights: isManager
           ? 'Theo dõi toàn bộ kế hoạch bay để hậu kiểm và xuất báo cáo.'
           : 'Nộp quỹ đạo 4D và theo dõi trạng thái phê duyệt.',
       vertiports: 'Đăng ký, thẩm định và quản lý bãi cất/hạ cánh UAV trên nóc tòa nhà hoặc mặt đất.',

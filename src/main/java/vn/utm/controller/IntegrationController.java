@@ -23,7 +23,7 @@ import vn.utm.service.*;
 @Tag(name = "Tích hợp", description = "Bàn giao kế hoạch đã duyệt tới mô phỏng/giám sát. MOCK_DELIVERED chỉ là phản hồi giả lập, chưa chạy chuyến bay.")
 public class IntegrationController {
     private final FlightIntegrationService integration;
-    private final UtmService utm;
+    private final FlightPlanService flightPlans;
     private final AuthService auth;
     private final MonitoringFeedbackService monitoringFeedback;
     private final DroneRepository drones;
@@ -34,11 +34,11 @@ public class IntegrationController {
     private final Khoi4SyncService syncService;
     private final ObjectMapper mapper;
 
-    public IntegrationController(FlightIntegrationService integration, UtmService utm, AuthService auth,
+    public IntegrationController(FlightIntegrationService integration, FlightPlanService flightPlans, AuthService auth,
             MonitoringFeedbackService monitoringFeedback, DroneRepository drones, FlightPlanRepository flights,
             GeozoneRepository geozones, SafetyConfigRepository safetyConfigs, CrewMemberRepository crewMembers,
             Khoi4SyncService syncService, ObjectMapper mapper) {
-        this.integration = integration; this.utm = utm; this.auth = auth;
+        this.integration = integration; this.flightPlans = flightPlans; this.auth = auth;
         this.monitoringFeedback = monitoringFeedback;
         this.drones = drones;
         this.flights = flights;
@@ -58,17 +58,17 @@ public class IntegrationController {
     }
 
     @GetMapping("/flights/{id}/integration")
-    @Operation(summary = "Xem bàn giao theo kế hoạch", description = "Chủ kế hoạch hoặc ADMIN/MANAGER; tối đa 100 bản tin mới nhất của kế hoạch.")
+    @Operation(summary = "Xem bàn giao theo kế hoạch", description = "Chủ kế hoạch hoặc MANAGER; tối đa 100 bản tin mới nhất của kế hoạch.")
     public List<IntegrationDeliveryResponse> forFlight(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         UserAccount actor = auth.requireAccount(session);
-        return integration.forFlight(utm.flight(id, actor), actor).stream().map(IntegrationDeliveryResponse::from).toList();
+        return integration.forFlight(flightPlans.flight(id, actor), actor).stream().map(IntegrationDeliveryResponse::from).toList();
     }
 
     @GetMapping("/flights/{id}/accepted-plan")
-    @Operation(summary = "Tải lộ trình đã duyệt", description = "Chủ kế hoạch hoặc ADMIN/MANAGER. Chỉ xuất kế hoạch còn hiệu lực ở APPROVED/ACTIVE/COMPLETED. Snapshot giữ thông tin lúc duyệt; currentStatus cho biết trạng thái hiện tại.")
+    @Operation(summary = "Tải lộ trình đã duyệt", description = "Chủ kế hoạch hoặc MANAGER. Chỉ xuất kế hoạch còn hiệu lực ở APPROVED/ACTIVE/COMPLETED. Snapshot giữ thông tin lúc duyệt; currentStatus cho biết trạng thái hiện tại.")
     public JsonNode acceptedPlan(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         UserAccount actor = auth.requireAccount(session);
-        return integration.acceptedPlan(utm.flight(id, actor), actor);
+        return integration.acceptedPlan(flightPlans.flight(id, actor), actor);
     }
 
     @PostMapping("/integrations/{id}/retry")
@@ -96,7 +96,7 @@ public class IntegrationController {
 
     @PostMapping("/integration/monitoring-decisions/{decisionId}/action")
     @Transactional
-    @Operation(summary = "Xử lý quyết định điều phối từ Khối 4", description = "OPERATOR chủ kế hoạch chấp nhận điều phối (ACCEPT); ADMIN thu hồi phép bay khẩn cấp (REVOKE).")
+    @Operation(summary = "Xử lý quyết định điều phối từ Khối 4", description = "OPERATOR chủ kế hoạch chấp nhận điều phối (ACCEPT); MANAGER thu hồi phép bay khẩn cấp (REVOKE).")
     public Map<String, Object> actOnMonitoringDecision(
             @PathVariable String decisionId,
             @RequestBody Map<String, String> body,

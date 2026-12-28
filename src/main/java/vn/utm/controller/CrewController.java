@@ -29,7 +29,7 @@ public class CrewController {
     }
 
     @GetMapping
-    @Operation(summary = "Tra cứu danh sách Crew", description = "OPERATOR chỉ thấy Crew của doanh nghiệp mình; ADMIN/MANAGER thấy toàn hệ thống (có thể lọc theo operatorId).")
+    @Operation(summary = "Tra cứu danh sách Crew", description = "OPERATOR chỉ thấy Crew của doanh nghiệp mình; MANAGER thấy toàn hệ thống (có thể lọc theo operatorId).")
     @Parameters({
         @Parameter(name = "page", in = ParameterIn.QUERY, schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
         @Parameter(name = "size", in = ParameterIn.QUERY, schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),
@@ -81,7 +81,7 @@ public class CrewController {
     }
 
     @PutMapping("/{id}/reject-delete")
-    @Operation(summary = "Từ chối yêu cầu xóa nhân sự Crew", description = "Chỉ ADMIN.")
+    @Operation(summary = "Từ chối yêu cầu xóa nhân sự Crew", description = "Chỉ MANAGER.")
     public CrewMemberResponse rejectDeleteRequest(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         return CrewMemberResponse.from(service.rejectDeleteRequest(id, auth.requireAccount(session)));
     }
@@ -101,20 +101,20 @@ public class CrewController {
     }
 
     @PutMapping("/{id}/reject-restore")
-    @Operation(summary = "Từ chối yêu cầu khôi phục nhân sự Crew", description = "Chỉ ADMIN.")
+    @Operation(summary = "Từ chối yêu cầu khôi phục nhân sự Crew", description = "Chỉ MANAGER.")
     public CrewMemberResponse rejectRestoreRequest(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         return CrewMemberResponse.from(service.rejectRestoreRequest(id, auth.requireAccount(session)));
     }
 
     @DeleteMapping("/{id}")
-    @Operation(summary = "Xóa mềm nhân sự Crew", description = "Chỉ ADMIN khi đã có yêu cầu xóa từ OPERATOR.")
+    @Operation(summary = "Xóa mềm nhân sự Crew", description = "Chỉ MANAGER khi đã có yêu cầu xóa từ OPERATOR.")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         service.changeActive(id, false, auth.requireAccount(session));
     }
 
     @PutMapping("/{id}/restore")
-    @Operation(summary = "Khôi phục nhân sự Crew", description = "Chỉ ADMIN khi đã có yêu cầu khôi phục từ OPERATOR.")
+    @Operation(summary = "Khôi phục nhân sự Crew", description = "Chỉ MANAGER khi đã có yêu cầu khôi phục từ OPERATOR.")
     public CrewMemberResponse restore(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         return CrewMemberResponse.from(service.changeActive(id, true, auth.requireAccount(session)));
     }

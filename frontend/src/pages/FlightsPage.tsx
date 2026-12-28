@@ -9,6 +9,7 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  Pencil,
   Pause,
   Play,
   Plus,
@@ -45,6 +46,7 @@ import type {
   IntegrationDelivery,
   PageResponse,
   UserAccount,
+  VertiportRow,
   Waypoint,
 } from '@/types/utm'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -121,9 +123,8 @@ const emptyWaypoint = (altitude = '60'): WaypointDraft => ({
 })
 
 export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
-  const isAdmin = me.role === 'ADMIN'
   const isManager = me.role === 'MANAGER'
-  const isStaff = isAdmin || isManager
+  const isStaff = isManager
   const isOperator = me.role === 'OPERATOR'
   const isBusinessOperator = isOperator && me.accountType === 'BUSINESS'
 
@@ -153,12 +154,17 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
   const [myDrones, setMyDrones] = React.useState<Drone[]>([])
   const [myCrew, setMyCrew] = React.useState<CrewMember[]>([])
   const [geozones, setGeozones] = React.useState<Geozone[]>([])
+  const [approvedVertiports, setApprovedVertiports] = React.useState<VertiportRow[]>([])
+  const [vertiportsLoading, setVertiportsLoading] = React.useState(false)
 
   // Create Flight Dialog
   const [createOpen, setCreateOpen] = React.useState(false)
+  const [editingFlight, setEditingFlight] = React.useState<FlightPlan | null>(null)
   const [selectedDroneIds, setSelectedDroneIds] = React.useState<string[]>([])
   const [departureName, setDepartureName] = React.useState('')
   const [destinationName, setDestinationName] = React.useState('')
+  const [departureVertiportId, setDepartureVertiportId] = React.useState('')
+  const [destinationVertiportId, setDestinationVertiportId] = React.useState('')
   const [startTime, setStartTime] = React.useState('')
   const [endTime, setEndTime] = React.useState('')
   const [crewMemberId, setCrewMemberId] = React.useState('')
@@ -242,6 +248,45 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
   }, [loadChoices])
 
   React.useEffect(() => {
+    if (!createOpen) return
+    let cancelled = false
+    setVertiportsLoading(true)
+    void api<VertiportRow[]>('/vertiports/approved')
+      .then((items) => {
+        if (!cancelled) setApprovedVertiports(items)
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setApprovedVertiports([])
+          setFormError(err instanceof Error ? err.message : 'Không tải được danh sách sân đáp đã duyệt.')
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setVertiportsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [createOpen])
+
+  React.useEffect(() => {
+    if (!editingFlight || approvedVertiports.length === 0) return
+    try {
+      const points = JSON.parse(editingFlight.trajectoryJson) as Waypoint[]
+      const findPad = (point: Waypoint | undefined) =>
+        point && approvedVertiports.find((pad) =>
+          Math.abs(pad.latitude - point.latitude) <= 0.00001 &&
+          Math.abs(pad.longitude - point.longitude) <= 0.00001,
+        )?.id || ''
+      setDepartureVertiportId(findPad(points[0]))
+      setDestinationVertiportId(findPad(points[points.length - 1]))
+    } catch {
+      setDepartureVertiportId('')
+      setDestinationVertiportId('')
+    }
+  }, [editingFlight, approvedVertiports])
+
+  React.useEffect(() => {
     void load()
   }, [load])
 
@@ -310,6 +355,8 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     const e = formatLocalDateTime(new Date(now + 20 * 60 * 1000))
     setDepartureName('Vertiport Cầu Rồng (Mặt đất), Đà Nẵng')
     setDestinationName('Công viên Bờ Đông (Mặt đất), Đà Nẵng')
+    setDepartureVertiportId('')
+    setDestinationVertiportId('')
     setStartTime(s)
     setEndTime(e)
     setDefaultAltitude(80)
@@ -368,6 +415,45 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     setMapFocusTarget({ lat, lng, seq: Date.now() })
   }
 
+  function selectVertiport(which: 'DEP' | 'DEST', id: string) {
+    const pad = approvedVertiports.find((item) => item.id === id)
+    if (which === 'DEP') setDepartureVertiportId(pad?.id || '')
+    else setDestinationVertiportId(pad?.id || '')
+    if (!pad) return
+    const label = `${pad.name} (${pad.code})`
+    if (which === 'DEP') setDepartureName(label)
+    else setDestinationName(label)
+    setEndpointFromInput(which, pad.latitude, pad.longitude)
+  }
+
+  function openEditFlight(flight: FlightPlan) {
+    try {
+      const points = JSON.parse(flight.trajectoryJson) as Waypoint[]
+      if (!Array.isArray(points) || points.length < 2) throw new Error('Lộ trình không hợp lệ.')
+      setEditingFlight(flight)
+      setSelectedDroneIds([flight.drone.id])
+      setDepartureName(flight.departureName || '')
+      setDestinationName(flight.destinationName || '')
+      setDepartureVertiportId('')
+      setDestinationVertiportId('')
+      setStartTime(formatLocalDateTime(new Date(flight.startTime)))
+      setEndTime(formatLocalDateTime(new Date(flight.endTime)))
+      setCrewMemberId(flight.crewMemberId || '')
+      setCertificateCode(flight.assignedCertificateCode || '')
+      setWaypoints(points.map((point) => ({
+        latitude: String(point.latitude),
+        longitude: String(point.longitude),
+        altitude: String(point.altitude),
+        time: point.time ? formatLocalDateTime(new Date(point.time)) : '',
+      })))
+      setDefaultAltitude(Math.round(points[0].altitude || 60))
+      setFormError('')
+      setCreateOpen(true)
+    } catch (err) {
+      toast.add({ title: err instanceof Error ? err.message : 'Không đọc được kế hoạch bay.', type: 'error' })
+    }
+  }
+
   function handleAddOrPickMapPoint(lat: number, lng: number, label?: string) {
     const emptyIdx = waypoints.findIndex((w) => !w.latitude.trim() || !w.longitude.trim())
     const targetIndex = emptyIdx !== -1 ? emptyIdx : waypoints.length
@@ -403,6 +489,8 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     })
 
     updateEndpointLabelFromCoords(targetIndex, nextTotal, lat, lng, label)
+    if (targetIndex === 0) setDepartureVertiportId('')
+    if (targetIndex === nextTotal - 1 && nextTotal >= 2) setDestinationVertiportId('')
   }
 
   function handleMoveMapPoint(index: number, lat: number, lng: number) {
@@ -411,6 +499,8 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
       prev.map((w, i) => (i === index ? { ...w, latitude: String(lat), longitude: String(lng) } : w)),
     )
     updateEndpointLabelFromCoords(index, total, lat, lng)
+    if (index === 0) setDepartureVertiportId('')
+    if (index === total - 1) setDestinationVertiportId('')
   }
 
   function handleResetMapRoute() {
@@ -422,6 +512,8 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     )
     setDepartureName('')
     setDestinationName('')
+    setDepartureVertiportId('')
+    setDestinationVertiportId('')
   }
 
   const geozoneConflicts = React.useMemo(
@@ -534,20 +626,26 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     setSubmitting(true)
     try {
       const payload: Record<string, unknown> = {
-        droneIds: selectedDroneIds,
         departureName: departureName.trim(),
         destinationName: destinationName.trim(),
         startTime: startUtc,
         endTime: endUtc,
         trajectoryJson: JSON.stringify(cleanPoints),
       }
+      if (departureVertiportId) payload.departureVertiportId = departureVertiportId
+      if (destinationVertiportId) payload.destinationVertiportId = destinationVertiportId
       if (crewMemberId) payload.crewMemberId = crewMemberId
       if (certificateCode.trim()) payload.certificateCode = certificateCode.trim()
 
-      const created = await api<FlightPlan[]>('/flights/batch', 'POST', payload)
+      const created = editingFlight
+        ? [await api<FlightPlan>(`/flights/${editingFlight.id}`, 'PUT', { ...payload, droneId: selectedDroneIds[0] })]
+        : await api<FlightPlan[]>('/flights/batch', 'POST', { ...payload, droneIds: selectedDroneIds })
       setCreateOpen(false)
+      setEditingFlight(null)
       setDepartureName('')
       setDestinationName('')
+      setDepartureVertiportId('')
+      setDestinationVertiportId('')
       setStartTime('')
       setEndTime('')
       setCrewMemberId('')
@@ -556,14 +654,17 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
       setMapFocusTarget(null)
       setPage(0)
       setStatusFilter('PENDING,APPROVED')
-      const approvedCount = created.filter((f) => f.status === 'APPROVED').length
-      toast.add({
-        title:
-          approvedCount > 0
+      if (editingFlight) {
+        toast.add({ title: 'Đã lưu thay đổi. Kế hoạch đang chờ Manager duyệt lại.', type: 'success' })
+      } else {
+        const approvedCount = created.filter((f) => f.status === 'APPROVED').length
+        toast.add({
+          title: approvedCount > 0
             ? `Đã tự động duyệt ${approvedCount} kế hoạch (vùng xanh <= 50m).`
             : `Đã gửi ${created.length} kế hoạch chờ duyệt.`,
-        type: 'success',
-      })
+          type: 'success',
+        })
+      }
       await load()
       onDataChanged?.()
     } catch (err) {
@@ -851,6 +952,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
               label="Tạo kế hoạch bay"
               variant="default"
               onClick={() => {
+                setEditingFlight(null)
                 setFormError('')
                 setCreateOpen(true)
               }}
@@ -1056,6 +1158,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                       onAction={
                         isOperator
                           ? () => {
+                              setEditingFlight(null)
                               setFormError('')
                               setCreateOpen(true)
                             }
@@ -1096,7 +1199,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                       <TableCell>
                         <div className="flex items-center justify-end gap-1">
                           {/* Primary icon actions */}
-                          {active && isAdmin && row.status === 'PENDING' && (
+                          {active && isManager && row.status === 'PENDING' && (
                             <>
                               <IconAction
                                 label="Duyệt kế hoạch"
@@ -1118,7 +1221,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                               </IconAction>
                             </>
                           )}
-                          {active && isAdmin && ['APPROVED', 'ACTIVE'].includes(row.status) && (
+                          {active && isManager && ['APPROVED', 'ACTIVE'].includes(row.status) && (
                             <IconAction
                               label="Thu hồi phép bay"
                               onClick={() => {
@@ -1132,6 +1235,11 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
 
                           {active && isOwner && row.status === 'APPROVED' && (
                             <>
+                              {canCancel && (
+                                <IconAction label="Sửa kế hoạch" onClick={() => openEditFlight(row)}>
+                                  <Pencil />
+                                </IconAction>
+                              )}
                               <IconAction
                                 label="Bắt đầu bay"
                                 onClick={() => void handleStatusChange(row, 'ACTIVE')}
@@ -1194,28 +1302,33 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                           )}
 
                           {active && isOwner && row.status === 'PENDING' && canCancel && (
-                            <IconAction
-                              label="Hủy kế hoạch"
-                              onClick={() =>
-                                setConfirmState({
-                                  open: true,
-                                  title: 'Hủy kế hoạch bay',
-                                  description: `Xác nhận hủy kế hoạch của UAV ${row.drone?.serialNumber}?`,
-                                  destructive: true,
-                                  action: async () => {
-                                    await api(`/flights/${row.id}/cancel`, 'PUT')
-                                    toast.add({ title: 'Đã hủy kế hoạch bay.', type: 'success' })
-                                    await load()
-                                    onDataChanged?.()
-                                  },
-                                })
-                              }
-                            >
-                              <XCircle />
-                            </IconAction>
+                            <>
+                              <IconAction label="Sửa kế hoạch" onClick={() => openEditFlight(row)}>
+                                <Pencil />
+                              </IconAction>
+                              <IconAction
+                                label="Hủy kế hoạch"
+                                onClick={() =>
+                                  setConfirmState({
+                                    open: true,
+                                    title: 'Hủy kế hoạch bay',
+                                    description: `Xác nhận hủy kế hoạch của UAV ${row.drone?.serialNumber}?`,
+                                    destructive: true,
+                                    action: async () => {
+                                      await api(`/flights/${row.id}/cancel`, 'PUT')
+                                      toast.add({ title: 'Đã hủy kế hoạch bay.', type: 'success' })
+                                      await load()
+                                      onDataChanged?.()
+                                    },
+                                  })
+                                }
+                              >
+                                <XCircle />
+                              </IconAction>
+                            </>
                           )}
 
-                          {!active && isAdmin && (
+                          {!active && isManager && (
                             <IconAction
                               label="Khôi phục"
                               onClick={() =>
@@ -1292,13 +1405,19 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
       </CardContent>
 
       {/* Submit Flight Plan Dialog (Fullscreen) */}
-      <Dialog open={createOpen} onOpenChange={(open) => !submitting && setCreateOpen(open)}>
+      <Dialog open={createOpen} onOpenChange={(open) => {
+        if (submitting) return
+        setCreateOpen(open)
+        if (!open) setEditingFlight(null)
+      }}>
         <DialogContent className="inset-0 top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden rounded-none p-5 sm:max-w-none">
           <form onSubmit={handleSubmitFlight} className="flex min-h-0 flex-1 flex-col gap-4">
             <DialogHeader className="shrink-0">
-              <DialogTitle>Nộp kế hoạch bay 4D</DialogTitle>
+              <DialogTitle>{editingFlight ? 'Sửa kế hoạch bay 4D' : 'Nộp kế hoạch bay 4D'}</DialogTitle>
               <DialogDescription>
-                Chọn UAV, chọn Điểm đi / Điểm đến trực tiếp trên bản đồ 2D hoặc nhập tên địa danh để đồng bộ hai chiều.
+                {editingFlight
+                  ? 'Có thể sửa khi kế hoạch chưa bay. Kế hoạch đã duyệt sẽ quay về chờ duyệt sau khi lưu.'
+                  : 'Chọn UAV, chọn Điểm đi / Điểm đến trực tiếp trên bản đồ 2D hoặc nhập tên địa danh để đồng bộ hai chiều.'}
               </DialogDescription>
             </DialogHeader>
 
@@ -1327,6 +1446,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                             >
                               <Checkbox
                                 checked={checked}
+                                disabled={Boolean(editingFlight)}
                                 onCheckedChange={(val: boolean) => {
                                   setSelectedDroneIds((prev) =>
                                     val ? [...prev, d.id] : prev.filter((id) => id !== d.id),
@@ -1352,7 +1472,10 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                       label="Điểm đi"
                       placeholder="Nhập địa danh hoặc chọn trên bản đồ"
                       value={departureName}
-                      onValueChange={setDepartureName}
+                      onValueChange={(value) => {
+                        setDepartureName(value)
+                        setDepartureVertiportId('')
+                      }}
                       onSelectLocation={(lat, lng) => setEndpointFromInput('DEP', lat, lng)}
                     />
                     <EndpointPlaceField
@@ -1360,9 +1483,50 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                       label="Điểm đến"
                       placeholder="Nhập địa danh hoặc chọn trên bản đồ"
                       value={destinationName}
-                      onValueChange={setDestinationName}
+                      onValueChange={(value) => {
+                        setDestinationName(value)
+                        setDestinationVertiportId('')
+                      }}
                       onSelectLocation={(lat, lng) => setEndpointFromInput('DEST', lat, lng)}
                     />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {([
+                      ['DEP', 'Sân đáp điểm đi', departureVertiportId],
+                      ['DEST', 'Sân đáp điểm đến', destinationVertiportId],
+                    ] as const).map(([which, label, value]) => {
+                      const selected = approvedVertiports.find((pad) => pad.id === value)
+                      return (
+                        <Field key={which}>
+                          <FieldLabel>{label}</FieldLabel>
+                          <Select value={value || 'NONE'} onValueChange={(id) => selectVertiport(which, id || 'NONE')}>
+                            <SelectTrigger className="w-full">
+                              <SelectValue>
+                                {selected ? `${selected.name} (${selected.code})` : 'Tự nhập hoặc chọn trên bản đồ'}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectGroup>
+                                <SelectItem value="NONE">Tự nhập hoặc chọn trên bản đồ</SelectItem>
+                                {approvedVertiports.map((pad) => (
+                                  <SelectItem key={pad.id} value={pad.id}>
+                                    {pad.code} · {pad.name}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            </SelectContent>
+                          </Select>
+                          <FieldDescription>
+                            {vertiportsLoading
+                              ? 'Đang tải sân đáp đã duyệt…'
+                              : approvedVertiports.length
+                                ? 'Chọn sân sẽ tự điền tên và tọa độ waypoint đầu/cuối.'
+                                : 'Chưa có sân đáp được duyệt; bạn vẫn có thể nhập địa điểm hoặc chọn trên bản đồ.'}
+                          </FieldDescription>
+                        </Field>
+                      )
+                    })}
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1642,7 +1806,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                 Hủy
               </Button>
               <Button type="submit" disabled={submitting}>
-                {submitting ? 'Đang gửi...' : 'Nộp kế hoạch chờ duyệt'}
+                {submitting ? 'Đang lưu...' : editingFlight ? 'Lưu thay đổi' : 'Nộp kế hoạch chờ duyệt'}
               </Button>
             </DialogFooter>
           </form>
@@ -1762,7 +1926,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
           </DialogHeader>
           {deliveryRows && deliveryRows.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              Chưa có bản tin chuyển dữ liệu. Kế hoạch được chuyển sau khi ADMIN duyệt.
+              Chưa có bản tin chuyển dữ liệu. Kế hoạch được chuyển sau khi Manager duyệt.
             </p>
           ) : (
             <div className="flex flex-col gap-3">
@@ -1867,7 +2031,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
               { label: 'Phi công', value: flight.crewMemberName || flight.operator?.fullName || '' },
               { label: 'Chứng chỉ', value: flight.assignedCertificateCode || '' },
               { label: 'Thời gian bay', value: `${formatTime(flight.startTime)} – ${formatTime(flight.endTime)}` },
-              { label: 'Người duyệt', value: flight.reviewedBy || flight.reviewedAt ? 'Quản trị viên' : '' },
+              { label: 'Người duyệt', value: flight.reviewedBy || flight.reviewedAt ? 'Quản lý không phận' : '' },
               { label: 'Thời gian duyệt', value: flight.reviewedAt ? formatTime(flight.reviewedAt) : '' },
               { label: 'Ghi chú duyệt', value: flight.reviewNote || '' },
             ]}

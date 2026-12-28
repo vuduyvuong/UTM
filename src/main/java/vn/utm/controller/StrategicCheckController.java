@@ -166,7 +166,7 @@ public class StrategicCheckController {
 
     private void ensureCanAccess(UserAccount me, FlightPlan fp) {
         String role = me.getRole() != null ? me.getRole().getCode() : "";
-        boolean isStaff = "ADMIN".equalsIgnoreCase(role) || "MANAGER".equalsIgnoreCase(role);
+        boolean isStaff = "MANAGER".equalsIgnoreCase(role);
         boolean isOwner = fp.getOperator() != null && fp.getOperator().getId().equals(me.getId());
         if (!isStaff && !isOwner) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Không có quyền truy cập kế hoạch bay này");

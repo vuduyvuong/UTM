@@ -21,8 +21,10 @@ import vn.utm.repository.FlightPlanRepository;
 import vn.utm.repository.FlightTrajectorySnapshotRepository;
 
 /**
- * Lưu trữ hành trình bay thực tế theo mô hình Windows Recall (Time-Bucket Snapshot)
- * kết hợp lọc ngưỡng (Thresholding) và nén hình học Ramer-Douglas-Peucker (RDP).
+ * Lưu trữ hành trình bay thực tế theo mô hình Windows Recall (Time-Bucket
+ * Snapshot)
+ * kết hợp lọc ngưỡng (Thresholding) và nén hình học Ramer-Douglas-Peucker
+ * (RDP).
  */
 @Service
 public class FlightTrajectoryRecallService {
@@ -56,21 +58,30 @@ public class FlightTrajectoryRecallService {
         this.rdpEpsilonM = rdpEpsilonM;
     }
 
-    /** Tiếp nhận gói telemetry từ Khối 2 / Khối 4 và đưa vào bộ đệm Recall nếu hợp lệ. */
+    /**
+     * Tiếp nhận gói telemetry từ Khối 2 / Khối 4 và đưa vào bộ đệm Recall nếu hợp
+     * lệ.
+     */
     public void recordTelemetry(Map<String, Object> payload) {
-        if (payload == null || payload.isEmpty()) return;
+        if (payload == null || payload.isEmpty())
+            return;
         UUID flightId = parseUuid(firstNonNull(payload, "flightId", "flight_id", "planId", "plan_id"));
-        if (flightId == null) return;
+        if (flightId == null)
+            return;
 
         Double lat = parseDouble(firstNonNull(payload, "latitude", "lat"));
         Double lon = parseDouble(firstNonNull(payload, "longitude", "lon", "lng"));
-        if (lat == null || lon == null || !Double.isFinite(lat) || !Double.isFinite(lon)) return;
+        if (lat == null || lon == null || !Double.isFinite(lat) || !Double.isFinite(lon))
+            return;
 
         Optional<FlightPlan> flightOpt = flights.findById(flightId);
-        if (flightOpt.isEmpty()) return;
+        if (flightOpt.isEmpty())
+            return;
         FlightPlan flight = flightOpt.get();
-        if (!flight.isActive() || flight.getDeletedAt() != null) return;
-        if (flight.getStatus() != FlightStatus.APPROVED && flight.getStatus() != FlightStatus.ACTIVE) return;
+        if (!flight.isActive() || flight.getDeletedAt() != null)
+            return;
+        if (flight.getStatus() != FlightStatus.APPROVED && flight.getStatus() != FlightStatus.ACTIVE)
+            return;
 
         Double alt = parseDouble(firstNonNull(payload, "altitude", "alt", "relative_alt"));
         Double speed = parseDouble(firstNonNull(payload, "speed", "groundspeed", "groundSpeed"));
@@ -82,7 +93,8 @@ public class FlightTrajectoryRecallService {
             int nextIndex = snapshots.findTopByFlightIdOrderByWindowIndexDesc(id)
                     .map(s -> s.getWindowIndex() + 1)
                     .orElse(1);
-            return new RecallBuffer(id, flight.getDrone().getId(), nextIndex, parsePlannedPath(flight.getTrajectoryJson()));
+            return new RecallBuffer(id, flight.getDrone().getId(), nextIndex,
+                    parsePlannedPath(flight.getTrajectoryJson()));
         });
 
         synchronized (buffer) {
@@ -106,7 +118,8 @@ public class FlightTrajectoryRecallService {
             }
 
             if (buffer.lastReferencePoint != null) {
-                double movedDist = haversineMeters(buffer.lastReferencePoint.lat, buffer.lastReferencePoint.lon, lat, lon);
+                double movedDist = haversineMeters(buffer.lastReferencePoint.lat, buffer.lastReferencePoint.lon, lat,
+                        lon);
                 boolean moving = (speed != null && speed > 0.5) || movedDist > 1.5;
                 if (moving && heading != null && buffer.lastReferencePoint.heading != null) {
                     double deltaHeading = angularDiffDegrees(buffer.lastReferencePoint.heading, heading);
@@ -146,26 +159,31 @@ public class FlightTrajectoryRecallService {
         }
     }
 
-    /** Scheduler chạy theo cấu hình utm.recall.snapshot-interval-ms để đóng gói Snapshot định kỳ. */
-    @Scheduled(
-            initialDelayString = "${utm.recall.snapshot-interval-ms:300000}",
-            fixedDelayString = "${utm.recall.snapshot-interval-ms:300000}"
-    )
+    /**
+     * Scheduler chạy theo cấu hình utm.recall.snapshot-interval-ms để đóng gói
+     * Snapshot định kỳ.
+     */
+    @Scheduled(initialDelayString = "${utm.recall.snapshot-interval-ms:300000}", fixedDelayString = "${utm.recall.snapshot-interval-ms:300000}")
     @Transactional
     public void flushPeriodicSnapshots() {
         flushAll(SnapshotFlushReason.PERIODIC);
     }
 
-    /** Ép lưu toàn bộ dữ liệu còn trong bộ đệm khi chuyến bay kết thúc/hủy/thu hồi trên Khối 1. */
+    /**
+     * Ép lưu toàn bộ dữ liệu còn trong bộ đệm khi chuyến bay kết thúc/hủy/thu hồi
+     * trên Khối 1.
+     */
     @Transactional
     public void flushOnLifecycleTransition(UUID flightId, FlightStatus nextStatus) {
-        if (flightId == null || nextStatus == null) return;
+        if (flightId == null || nextStatus == null)
+            return;
         SnapshotFlushReason reason = switch (nextStatus) {
             case COMPLETED -> SnapshotFlushReason.COMPLETED;
             case CANCELLED -> SnapshotFlushReason.CANCELLED;
             default -> null;
         };
-        if (reason == null) return;
+        if (reason == null)
+            return;
         flushFlight(flightId, reason);
     }
 
@@ -173,7 +191,8 @@ public class FlightTrajectoryRecallService {
     @Transactional
     public void flushFlight(UUID flightId, SnapshotFlushReason reason) {
         RecallBuffer buffer = activeBuffers.get(flightId);
-        if (buffer == null) return;
+        if (buffer == null)
+            return;
         synchronized (buffer) {
             flushBufferLocked(buffer, reason);
             if (reason != SnapshotFlushReason.PERIODIC) {
@@ -242,13 +261,18 @@ public class FlightTrajectoryRecallService {
         return response;
     }
 
-    /** Nén một danh sách điểm theo Ramer-Douglas-Peucker (RDP) và trả về tập chỉ số được giữ lại. */
+    /**
+     * Nén một danh sách điểm theo Ramer-Douglas-Peucker (RDP) và trả về tập chỉ số
+     * được giữ lại.
+     */
     static Set<Integer> rdpIndices(List<TelemetryPoint> points, double epsilonMeters) {
         Set<Integer> keep = new TreeSet<>();
-        if (points.isEmpty()) return keep;
+        if (points.isEmpty())
+            return keep;
         keep.add(0);
         keep.add(points.size() - 1);
-        if (points.size() <= 2) return keep;
+        if (points.size() <= 2)
+            return keep;
 
         double refLat = points.get(0).lat;
         double refLon = points.get(0).lon;
@@ -261,7 +285,8 @@ public class FlightTrajectoryRecallService {
     }
 
     private static void rdpRecurse(double[][] xy, int start, int end, double epsilon, Set<Integer> keep) {
-        if (end <= start + 1) return;
+        if (end <= start + 1)
+            return;
         double maxDist = -1.0;
         int index = -1;
         for (int i = start + 1; i < end; i++) {
@@ -279,12 +304,15 @@ public class FlightTrajectoryRecallService {
     }
 
     private void flushBufferLocked(RecallBuffer buffer, SnapshotFlushReason reason) {
-        if (buffer.rawPoints.isEmpty()) return;
+        if (buffer.rawPoints.isEmpty())
+            return;
 
         FlightPlan flight = flights.findById(buffer.flightId).orElse(null);
-        if (flight == null) return;
+        if (flight == null)
+            return;
         Drone drone = flight.getDrone();
-        if (drone == null) return;
+        if (drone == null)
+            return;
 
         List<TelemetryPoint> raw = buffer.rawPoints;
         Set<Integer> rdpKept = rdpIndices(raw, rdpEpsilonM);
@@ -347,27 +375,33 @@ public class FlightTrajectoryRecallService {
     }
 
     private SnapshotFlushReason resolveTerminalReason(String stateRaw) {
-        if (stateRaw == null || stateRaw.isBlank()) return null;
+        if (stateRaw == null || stateRaw.isBlank())
+            return null;
         String upper = stateRaw.trim().toUpperCase(Locale.ROOT);
-        if ("LANDED".equals(upper)) return SnapshotFlushReason.LANDED;
+        if ("LANDED".equals(upper))
+            return SnapshotFlushReason.LANDED;
         try {
             FlightStatus parsed = FlightStatus.valueOf(upper);
-            if (parsed == FlightStatus.COMPLETED) return SnapshotFlushReason.COMPLETED;
-            if (parsed == FlightStatus.CANCELLED) return SnapshotFlushReason.CANCELLED;
+            if (parsed == FlightStatus.COMPLETED)
+                return SnapshotFlushReason.COMPLETED;
+            if (parsed == FlightStatus.CANCELLED)
+                return SnapshotFlushReason.CANCELLED;
         } catch (IllegalArgumentException ignored) {
         }
         return null;
     }
 
     private List<double[]> parsePlannedPath(String trajectoryJson) {
-        if (trajectoryJson == null || trajectoryJson.isBlank()) return List.of();
+        if (trajectoryJson == null || trajectoryJson.isBlank())
+            return List.of();
         try {
             JsonNode arr = mapper.readTree(trajectoryJson);
-            if (!arr.isArray()) return List.of();
+            if (!arr.isArray())
+                return List.of();
             List<double[]> path = new ArrayList<>();
             for (JsonNode n : arr) {
                 if (n.path("latitude").isNumber() && n.path("longitude").isNumber()) {
-                    path.add(new double[]{n.get("latitude").asDouble(), n.get("longitude").asDouble()});
+                    path.add(new double[] { n.get("latitude").asDouble(), n.get("longitude").asDouble() });
                 }
             }
             return path;
@@ -385,17 +419,20 @@ public class FlightTrajectoryRecallService {
     }
 
     private static double minDistanceToPathMeters(double lat, double lon, List<double[]> path) {
-        if (path.isEmpty()) return 0.0;
-        if (path.size() == 1) return haversineMeters(lat, lon, path.get(0)[0], path.get(0)[1]);
+        if (path.isEmpty())
+            return 0.0;
+        if (path.size() == 1)
+            return haversineMeters(lat, lon, path.get(0)[0], path.get(0)[1]);
         double min = Double.MAX_VALUE;
         for (int i = 0; i < path.size() - 1; i++) {
             double[] a = path.get(i);
             double[] b = path.get(i + 1);
             double[] pXy = toLocalMeters(lat, lon, a[0], a[1]);
-            double[] aXy = new double[]{0.0, 0.0};
+            double[] aXy = new double[] { 0.0, 0.0 };
             double[] bXy = toLocalMeters(b[0], b[1], a[0], a[1]);
             double d = segmentDistanceMeters(pXy, aXy, bXy);
-            if (d < min) min = d;
+            if (d < min)
+                min = d;
         }
         return min;
     }
@@ -404,7 +441,8 @@ public class FlightTrajectoryRecallService {
         double dx = b[0] - a[0];
         double dy = b[1] - a[1];
         double lenSq = dx * dx + dy * dy;
-        if (lenSq == 0.0) return Math.hypot(p[0] - a[0], p[1] - a[1]);
+        if (lenSq == 0.0)
+            return Math.hypot(p[0] - a[0], p[1] - a[1]);
         double t = Math.max(0.0, Math.min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq));
         return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
     }
@@ -413,14 +451,15 @@ public class FlightTrajectoryRecallService {
         double dx = b[0] - a[0];
         double dy = b[1] - a[1];
         double len = Math.hypot(dx, dy);
-        if (len == 0.0) return Math.hypot(p[0] - a[0], p[1] - a[1]);
+        if (len == 0.0)
+            return Math.hypot(p[0] - a[0], p[1] - a[1]);
         return Math.abs(dy * p[0] - dx * p[1] + b[0] * a[1] - b[1] * a[0]) / len;
     }
 
     private static double[] toLocalMeters(double lat, double lon, double refLat, double refLon) {
         double x = Math.toRadians(lon - refLon) * EARTH_RADIUS_M * Math.cos(Math.toRadians(refLat));
         double y = Math.toRadians(lat - refLat) * EARTH_RADIUS_M;
-        return new double[]{x, y};
+        return new double[] { x, y };
     }
 
     private static double haversineMeters(double lat1, double lon1, double lat2, double lon2) {
@@ -428,7 +467,7 @@ public class FlightTrajectoryRecallService {
         double dLon = Math.toRadians(lon2 - lon1);
         double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
                 + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
-                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+                        * Math.sin(dLon / 2) * Math.sin(dLon / 2);
         return 2 * EARTH_RADIUS_M * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
@@ -453,22 +492,32 @@ public class FlightTrajectoryRecallService {
 
     private static Object firstNonNull(Map<String, Object> map, String... keys) {
         for (String key : keys) {
-            if (map.containsKey(key) && map.get(key) != null) return map.get(key);
+            if (map.containsKey(key) && map.get(key) != null)
+                return map.get(key);
         }
         return null;
     }
 
     private static UUID parseUuid(Object value) {
-        if (value == null) return null;
-        try { return UUID.fromString(String.valueOf(value).trim()); }
-        catch (IllegalArgumentException e) { return null; }
+        if (value == null)
+            return null;
+        try {
+            return UUID.fromString(String.valueOf(value).trim());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private static Double parseDouble(Object value) {
-        if (value == null) return null;
-        if (value instanceof Number n) return n.doubleValue();
-        try { return Double.parseDouble(String.valueOf(value).trim()); }
-        catch (NumberFormatException e) { return null; }
+        if (value == null)
+            return null;
+        if (value instanceof Number n)
+            return n.doubleValue();
+        try {
+            return Double.parseDouble(String.valueOf(value).trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static String stringValue(Object value) {
@@ -476,9 +525,13 @@ public class FlightTrajectoryRecallService {
     }
 
     private static Instant parseTimestamp(Object value) {
-        if (value == null) return Instant.now();
-        try { return Instant.parse(String.valueOf(value).trim()); }
-        catch (DateTimeParseException e) { return Instant.now(); }
+        if (value == null)
+            return Instant.now();
+        try {
+            return Instant.parse(String.valueOf(value).trim());
+        } catch (DateTimeParseException e) {
+            return Instant.now();
+        }
     }
 
     static final class TelemetryPoint {
@@ -490,7 +543,8 @@ public class FlightTrajectoryRecallService {
         final Double speed;
         final List<String> tags;
 
-        TelemetryPoint(Instant timestamp, double lat, double lon, Double alt, Double heading, Double speed, List<String> tags) {
+        TelemetryPoint(Instant timestamp, double lat, double lon, Double alt, Double heading, Double speed,
+                List<String> tags) {
             this.timestamp = timestamp;
             this.lat = lat;
             this.lon = lon;

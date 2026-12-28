@@ -22,9 +22,19 @@ public record BatchFlightRequest(
         @Schema(description = "UUID nhân sự điều khiển (Crew) trực thuộc doanh nghiệp (tùy chọn)")
         UUID crewMemberId,
         @Schema(description = "Mã chứng chỉ gán cho chuyến bay (tùy chọn)")
-        @Size(max = 100) String certificateCode) {
+        @Size(max = 100) String certificateCode,
+        @Schema(description = "UUID sân đáp đã duyệt dùng làm điểm đi (tùy chọn)")
+        UUID departureVertiportId,
+        @Schema(description = "UUID sân đáp đã duyệt dùng làm điểm đến (tùy chọn)")
+        UUID destinationVertiportId) {
+    public BatchFlightRequest(List<UUID> droneIds, Instant startTime, Instant endTime,
+                              String trajectoryJson, String departureName, String destinationName,
+                              UUID crewMemberId, String certificateCode) {
+        this(droneIds, startTime, endTime, trajectoryJson, departureName, destinationName,
+                crewMemberId, certificateCode, null, null);
+    }
     public BatchFlightRequest(List<UUID> droneIds, Instant startTime, Instant endTime,
                               String trajectoryJson, String departureName, String destinationName) {
-        this(droneIds, startTime, endTime, trajectoryJson, departureName, destinationName, null, null);
+        this(droneIds, startTime, endTime, trajectoryJson, departureName, destinationName, null, null, null, null);
     }
 }

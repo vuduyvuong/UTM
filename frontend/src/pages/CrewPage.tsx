@@ -68,9 +68,8 @@ const EMPTY_FORM = {
 }
 
 export function CrewPage({ me, onDataChanged }: CrewPageProps) {
-  const isAdmin = me.role === 'ADMIN'
   const isManager = me.role === 'MANAGER'
-  const isStaff = isAdmin || isManager
+  const isStaff = isManager
   const isBusinessOperator = me.role === 'OPERATOR' && me.accountType === 'BUSINESS'
 
   const [rows, setRows] = React.useState<CrewMember[]>([])
@@ -513,7 +512,7 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
                             </>
                           )}
 
-                          {isAdmin && active && row.deleteRequested && (
+                          {isManager && active && row.deleteRequested && (
                             <>
                               <IconAction
                                 label="Duyệt xóa"
@@ -555,7 +554,7 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
                             </>
                           )}
 
-                          {isAdmin && !active && row.restoreRequested && (
+                          {isManager && !active && row.restoreRequested && (
                             <>
                               <IconAction
                                 label="Duyệt khôi phục"

@@ -18,18 +18,18 @@ import java.util.*;
 @RestController
 @RequestMapping("/api")
 public class LogController {
-    private final UtmService service;
+    private final SystemLogService service;
     private final QueryService queries;
     private final AuthService auth;
 
-    public LogController(UtmService service, QueryService queries, AuthService auth) {
+    public LogController(SystemLogService service, QueryService queries, AuthService auth) {
         this.service = service;
         this.queries = queries;
         this.auth = auth;
     }
 
     @GetMapping("/logs")
-    @Operation(tags = { "Nhật ký" }, summary = "Tra cứu nhật ký", description = "ADMIN/MANAGER.")
+    @Operation(tags = { "Nhật ký" }, summary = "Tra cứu nhật ký", description = "Chỉ ADMIN.")
     @Parameters({
             @Parameter(name = "page", in = ParameterIn.QUERY, description = "Trang bắt đầu từ 0", schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
             @Parameter(name = "size", in = ParameterIn.QUERY, description = "Số bản ghi mỗi trang", schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),
@@ -42,13 +42,13 @@ public class LogController {
     }
 
     @GetMapping("/logs/{id}")
-    @Operation(tags = { "Nhật ký" }, summary = "Xem chi tiết nhật ký", description = "ADMIN/MANAGER.")
+    @Operation(tags = { "Nhật ký" }, summary = "Xem chi tiết nhật ký", description = "Chỉ ADMIN.")
     public SystemLogResponse log(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         return SystemLogResponse.from(service.log(id, auth.requireAccount(session)));
     }
 
     @GetMapping("/logs/user/{userId}")
-    @Operation(tags = { "Nhật ký" }, summary = "Tra cứu nhật ký theo người dùng", description = "ADMIN/MANAGER.")
+    @Operation(tags = { "Nhật ký" }, summary = "Tra cứu nhật ký theo người dùng", description = "Chỉ ADMIN.")
     @Parameters({
             @Parameter(name = "page", in = ParameterIn.QUERY, description = "Trang bắt đầu từ 0", schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
             @Parameter(name = "size", in = ParameterIn.QUERY, description = "Số bản ghi mỗi trang", schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),
@@ -62,7 +62,7 @@ public class LogController {
     }
 
     @GetMapping("/logs/action")
-    @Operation(tags = { "Nhật ký" }, summary = "Tra cứu nhật ký theo hành động", description = "ADMIN/MANAGER.")
+    @Operation(tags = { "Nhật ký" }, summary = "Tra cứu nhật ký theo hành động", description = "Chỉ ADMIN.")
     @Parameters({
             @Parameter(name = "page", in = ParameterIn.QUERY, description = "Trang bắt đầu từ 0", schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
             @Parameter(name = "size", in = ParameterIn.QUERY, description = "Số bản ghi mỗi trang", schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),
@@ -85,14 +85,14 @@ public class LogController {
     }
 
     @GetMapping("/logs/summary")
-    @Operation(tags = { "Nhật ký" }, summary = "Thống kê tổng hợp nhật ký hệ thống", description = "ADMIN/MANAGER.")
+    @Operation(tags = { "Nhật ký" }, summary = "Thống kê tổng hợp nhật ký hệ thống", description = "Chỉ ADMIN.")
     public Map<String, Object> logSummary(@Parameter(hidden = true) HttpSession session) {
         return queries.logSummary(auth.requireAccount(session));
     }
 
     @GetMapping(value = "/logs/export.csv", produces = "text/csv; charset=utf-8")
     @Operation(tags = {
-            "Nhật ký" }, summary = "Xuất báo cáo nhật ký hệ thống CSV", description = "ADMIN/MANAGER xuất báo cáo System Log theo bộ lọc hiện hành.")
+            "Nhật ký" }, summary = "Xuất báo cáo nhật ký hệ thống CSV", description = "Chỉ ADMIN xuất báo cáo System Log theo bộ lọc hiện hành.")
     public ResponseEntity<String> exportLogsCsv(@Parameter(hidden = true) @RequestParam Map<String, String> params,
             @Parameter(hidden = true) HttpSession session) {
         String csv = queries.exportLogsCsv(params, auth.requireAccount(session));

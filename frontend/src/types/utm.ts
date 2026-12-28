@@ -185,6 +185,7 @@ export interface FlightPlan {
     fullName?: string
     companyName?: string
   }
+  crewMemberId?: string
   crewMemberName?: string
   assignedCertificateCode?: string
   assignedCertificateType?: string

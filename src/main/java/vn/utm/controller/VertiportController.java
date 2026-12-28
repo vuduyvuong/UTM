@@ -38,7 +38,8 @@ public class VertiportController {
             @RequestParam(required = false) String keyword,
             HttpSession session) {
         UserAccount me = auth.requireAccount(session);
-        boolean isStaff = isStaffRole(me);
+        requireOperationalRole(me);
+        boolean isStaff = isManager(me);
         String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         String stFilter = status == null ? "" : status.trim().toUpperCase(Locale.ROOT);
         String typeFilter = padType == null ? "" : padType.trim().toUpperCase(Locale.ROOT);
@@ -81,9 +82,10 @@ public class VertiportController {
     @PostMapping
     @Transactional
     @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "Đăng ký sân đáp UAV mới", description = "Operator gửi đăng ký (PENDING chờ duyệt); Manager/Admin tạo được duyệt ngay (APPROVED).")
+    @Operation(summary = "Đăng ký sân đáp UAV mới", description = "Operator gửi hồ sơ chờ duyệt; Manager quản lý có thể tạo sân đáp đã duyệt.")
     public Map<String, Object> register(@RequestBody Map<String, Object> body, HttpSession session) {
         UserAccount me = auth.requireAccount(session);
+        requireOperationalRole(me);
         String name = reqString(body, "name", "Tên sân đáp không được để trống");
         String code = optString(body, "code");
         if (code.isBlank()) {
@@ -139,7 +141,7 @@ public class VertiportController {
         v.setOwner(me);
         v.recordActor(me.getId());
 
-        if (isStaffRole(me)) {
+        if (isManager(me)) {
             v.setApprovalStatus("APPROVED");
             v.setApprovedBy(me.getUsername());
             v.setApprovalNote("Duyệt trực tiếp bởi " + me.getRole().getCode());
@@ -153,13 +155,13 @@ public class VertiportController {
 
     @PutMapping("/{id}/approve")
     @Transactional
-    @Operation(summary = "Phê duyệt sân đáp UAV (Manager / Admin)")
+    @Operation(summary = "Phê duyệt sân đáp UAV (Manager)")
     public Map<String, Object> approve(
             @PathVariable UUID id,
             @RequestBody(required = false) Map<String, Object> body,
             HttpSession session) {
         UserAccount me = auth.requireAccount(session);
-        requireStaff(me);
+        auth.requireManager(me);
         Vertiport v = repo.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy sân đáp"));
         v.setApprovalStatus("APPROVED");
@@ -172,13 +174,13 @@ public class VertiportController {
 
     @PutMapping("/{id}/reject")
     @Transactional
-    @Operation(summary = "Từ chối hồ sơ sân đáp UAV (Manager / Admin)")
+    @Operation(summary = "Từ chối hồ sơ sân đáp UAV (Manager)")
     public Map<String, Object> reject(
             @PathVariable UUID id,
             @RequestBody(required = false) Map<String, Object> body,
             HttpSession session) {
         UserAccount me = auth.requireAccount(session);
-        requireStaff(me);
+        auth.requireManager(me);
         Vertiport v = repo.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy sân đáp"));
         v.setApprovalStatus("REJECTED");
@@ -195,24 +197,25 @@ public class VertiportController {
     @Operation(summary = "Xóa mềm sân đáp UAV")
     public void delete(@PathVariable UUID id, HttpSession session) {
         UserAccount me = auth.requireAccount(session);
+        requireOperationalRole(me);
         Vertiport v = repo.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy sân đáp"));
         boolean isMine = v.getOwner() != null && v.getOwner().getId().equals(me.getId());
-        if (!isStaffRole(me) && !isMine) {
+        if (!isManager(me) && !isMine) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn không có quyền xóa sân đáp này");
         }
         v.softDelete(me.getId());
         repo.save(v);
     }
 
-    private boolean isStaffRole(UserAccount user) {
-        String code = user.getRole() != null ? user.getRole().getCode() : "";
-        return "ADMIN".equalsIgnoreCase(code) || "MANAGER".equalsIgnoreCase(code);
+    private boolean isManager(UserAccount user) {
+        return user.getRole() != null && "MANAGER".equalsIgnoreCase(user.getRole().getCode());
     }
 
-    private void requireStaff(UserAccount user) {
-        if (!isStaffRole(user)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Chỉ Manager hoặc Admin mới có quyền phê duyệt sân đáp");
+    private void requireOperationalRole(UserAccount user) {
+        String code = user.getRole() != null ? user.getRole().getCode() : "";
+        if (!"MANAGER".equalsIgnoreCase(code) && !"OPERATOR".equalsIgnoreCase(code)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Không có quyền quản lý nghiệp vụ sân đáp");
         }
     }
 

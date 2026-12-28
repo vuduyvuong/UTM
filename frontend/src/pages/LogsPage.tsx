@@ -59,7 +59,7 @@ function parsePayloadObject(raw?: string | null): Record<string, unknown> | null
 
 export function LogsPage({ me, onDataChanged }: LogsPageProps) {
   const isAdmin = me.role === 'ADMIN'
-  const isStaff = isAdmin || me.role === 'MANAGER'
+  const isStaff = isAdmin
 
   const [rows, setRows] = React.useState<AuditLog[]>([])
   const [selectedLogId, setSelectedLogId] = React.useState<string | null>(null)

@@ -18,11 +18,11 @@ import java.util.*;
 @RestController
 @RequestMapping("/api")
 public class UserController {
-    private final UtmService service;
+    private final UserService service;
     private final QueryService queries;
     private final AuthService auth;
 
-    public UserController(UtmService service, QueryService queries, AuthService auth) {
+    public UserController(UserService service, QueryService queries, AuthService auth) {
         this.service = service;
         this.queries = queries;
         this.auth = auth;
@@ -30,7 +30,7 @@ public class UserController {
 
     @GetMapping("/users")
     @Operation(tags = {
-            "Người dùng" }, summary = "Tra cứu người dùng", description = "ADMIN/MANAGER. Lọc theo tên đăng nhập, họ tên, email và tình trạng khóa.")
+            "Người dùng" }, summary = "Tra cứu người dùng", description = "Chỉ ADMIN. Lọc theo tên đăng nhập, họ tên, email và tình trạng khóa.")
     @Parameters({
             @Parameter(name = "page", in = ParameterIn.QUERY, description = "Trang bắt đầu từ 0", schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
             @Parameter(name = "size", in = ParameterIn.QUERY, description = "Số bản ghi mỗi trang", schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),
@@ -45,7 +45,7 @@ public class UserController {
     }
 
     @GetMapping("/users/{id}")
-    @Operation(tags = { "Người dùng" }, summary = "Xem người dùng", description = "Chủ tài khoản hoặc ADMIN/MANAGER.")
+    @Operation(tags = { "Người dùng" }, summary = "Xem người dùng", description = "Chủ tài khoản hoặc ADMIN.")
     public UserAccountResponse user(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         return UserAccountResponse.from(service.user(id, auth.requireAccount(session)));
     }
@@ -82,7 +82,7 @@ public class UserController {
 
     @DeleteMapping("/users/{id}")
     @Operation(tags = {
-            "Người dùng" }, summary = "Xóa mềm người dùng", description = "Chỉ ADMIN; với MANAGER có thể xóa trực tiếp, với OPERATOR chỉ xóa khi đã có yêu cầu xóa và không còn kế hoạch bay chưa kết thúc.")
+            "Người dùng" }, summary = "Xóa mềm người dùng", description = "Chỉ ADMIN; Operator chỉ bị xóa khi đã gửi yêu cầu và không còn kế hoạch bay chưa kết thúc.")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteUser(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         service.deleteUser(id, auth.requireAccount(session));
