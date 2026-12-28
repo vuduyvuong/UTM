@@ -369,6 +369,15 @@ async def upload_mission_to_px4(uav_id: str, auto_start: bool = True) -> Dict[st
     }
 
 
+@app.delete("/api/px4-live/despawn/{uav_id}")
+async def despawn_px4_uav(uav_id: str) -> Dict[str, Any]:
+    """Stops a UAV's PX4 SITL process and releases its UDP port + RAM."""
+    if not isinstance(engine, PX4GazeboLiveEngine):
+        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ ở chế độ KHOI2_SIM_BACKEND=px4_gazebo")
+    released = engine.despawn_uav(uav_id)
+    return {"uav_id": uav_id, "released": released}
+
+
 @app.post("/api/integration/flight-plans")
 async def receive_approved_flight_plan(payload: Dict[str, Any]) -> Dict[str, Any]:
     """

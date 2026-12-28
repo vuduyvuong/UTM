@@ -478,7 +478,7 @@ class LivePX4Link:
         return False
 
 
-def _parse_mavlink_ports(raw: str) -> List[int]:
+def _parse_mavlink_ports(raw: str, allow_empty: bool = False) -> List[int]:
     ports: List[int] = []
     for item in raw.split(","):
         item = item.strip()
@@ -488,7 +488,9 @@ def _parse_mavlink_ports(raw: str) -> List[int]:
             ports.append(int(item))
         except ValueError:
             pass
-    return ports or [14540, 14541]
+    if ports or allow_empty:
+        return ports
+    return [14540, 14541]
 
 
 # Known clean rooftop Vertiport spawn poses in danang_city_uav_world.sdf (x, y, z)
@@ -523,13 +525,14 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
         self.source_mode = "PX4_GAZEBO_LIVE"
         self.gazebo_world = "danang_city_uav_world.sdf"
         self.bind_host = bind_host
-        env_ports = _parse_mavlink_ports(os.environ.get("PX4_MAVLINK_PORTS", "14540,14541"))
-        self.ports = list(ports) if ports is not None else env_ports
         self.auto_spawn_enabled = (
             auto_spawn
             if auto_spawn is not None
             else os.environ.get("PX4_AUTO_SPAWN", "0").strip().lower() in ("1", "true", "yes")
         )
+        raw_ports = os.environ.get("PX4_MAVLINK_PORTS", "" if self.auto_spawn_enabled else "14540,14541")
+        env_ports = _parse_mavlink_ports(raw_ports, allow_empty=self.auto_spawn_enabled)
+        self.ports = list(ports) if ports is not None else env_ports
         self.max_auto_spawn = (
             max_auto_spawn
             if max_auto_spawn is not None
@@ -679,25 +682,57 @@ class PX4GazeboLiveEngine(PX4SitlEngine):
             "uav_port_map": dict(self._uav_port_map),
         }
 
+    def despawn_uav(self, uav_id: str) -> bool:
+        """Stops the PX4 SITL process and releases UDP port + RAM for a finished/cancelled UAV."""
+        with self._spawn_lock:
+            port = self._uav_port_map.pop(uav_id, None)
+            if port is None:
+                return False
+            link = self.links.pop(port, None)
+            if link is not None:
+                link.stop()
+            proc = self._spawned_procs.pop(port, None)
+            if proc is not None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+            if port in self.ports:
+                self.ports.remove(port)
+            logger.info("Despawned PX4 instance on UDP:%d for UAV '%s' (RAM released)", port, uav_id)
+            return True
+
     def sync_registered_uavs(self, vuong_uavs: List[Dict[str, Any]]) -> List[str]:
-        added = super().sync_registered_uavs(vuong_uavs)
-        for serial in added:
-            uav = self.uavs.get(serial)
-            if uav is None or not uav.armed or not uav.waypoints:
-                continue
-            link = self._resolve_link_for_uav(serial, prefer_takeover=True)
-            if link is not None and link.state.connected:
-                threading.Thread(
-                    target=link.upload_and_start_mission,
-                    args=(list(uav.waypoints), True),
-                    daemon=True,
-                ).start()
-        return added
+        # To save 16 GB RAM, periodic 5s sync NEVER auto-spawns PX4 instances in Gazebo.
+        # UAVs only spawn inside Gazebo when an APPROVED/ACTIVE flight plan is dispatched.
+        return super().sync_registered_uavs(vuong_uavs)
 
     def register_flight_plan(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        fp_obj = payload.get("flightPlan") if isinstance(payload.get("flightPlan"), dict) else payload
+        event_type = str(payload.get("eventType") or "").strip().upper()
+        fp_status = str(fp_obj.get("status") or "APPROVED").strip().upper()
+
         result = super().register_flight_plan(payload)
         uav_id = result["uav_id"]
         uav = self.uavs.get(uav_id)
+
+        # If flight is cancelled/completed/revoked, release its Gazebo PX4 process immediately
+        if fp_status in ("CANCELLED", "COMPLETED", "REJECTED", "REVOKED") or event_type in (
+            "FLIGHTPLAN.CANCELLED",
+            "FLIGHTPLAN.REVOKED",
+            "FLIGHTPLAN.COMPLETED",
+        ):
+            self.despawn_uav(uav_id)
+            result["px4_mission_dispatched"] = False
+            result["px4_auto_spawned"] = False
+            return result
+
+        # Only spawn/fly in Gazebo for APPROVED or ACTIVE flight plans
+        if fp_status not in ("APPROVED", "ACTIVE", ""):
+            result["px4_mission_dispatched"] = False
+            result["px4_auto_spawned"] = False
+            return result
+
         link = self._resolve_link_for_uav(uav_id, prefer_takeover=True)
         auto_spawned = False
         if link is None and uav is not None and self.auto_spawn_enabled:

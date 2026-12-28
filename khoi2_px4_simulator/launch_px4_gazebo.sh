@@ -3,14 +3,13 @@
 # KHỐI 2 — LAUNCH REAL PX4 SITL + GAZEBO DA NANG WORLD + UTM BRIDGE (:8001)
 #
 # Usage inside Ubuntu WSL2:
-#   bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh
-#   NUM_UAVS=2 bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh
-#   SPAWN_SITE=runway UAV_MODEL=gz_standard_vtol bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh
-#   SPAWN_SITE=rooftop_admin bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh
+#   bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh                # 0 UAV idle (RAM-saving, auto-spawn on approved flight plan!)
+#   NUM_UAVS=1 bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh     # Pre-spawn 1 UAV
+#   NUM_UAVS=2 bash /mnt/d/NCKH/UTM/utm-simulation/khoi2_px4_simulator/launch_px4_gazebo.sh     # Pre-spawn 2 UAVs
 # ==============================================================================
 set -euo pipefail
 
-NUM_UAVS="${NUM_UAVS:-1}"
+NUM_UAVS="${NUM_UAVS:-0}"
 HEADLESS="${HEADLESS:-0}"
 SPAWN_SITE="${SPAWN_SITE:-vertiport}"
 UAV_MODEL="${UAV_MODEL:-gz_x500}"
@@ -79,11 +78,17 @@ echo "[1/2] Khởi chạy Khối 2 Bridge (:8001) với KHOI2_SIM_BACKEND=px4_ga
 PIDS+=($!)
 sleep 2
 
-# 3. Launch PX4 SITL + Gazebo Da Nang world
-echo "[2/2] Khởi chạy ${NUM_UAVS} UAV (${UAV_MODEL}) tại '${SPAWN_SITE}' (${BASE_POSE}) trong Gazebo (${WORLD_NAME})..."
+# 3. Launch Gazebo Da Nang world (0 idle UAVs by default -> auto-spawns only on approved flight plan!)
+echo "[2/2] Khởi chạy Gazebo (${WORLD_NAME}) với NUM_UAVS=${NUM_UAVS} (chế độ tiết kiệm RAM, tự sinh UAV khi duyệt bay)..."
 cd "$PX4_DIR"
 
-if [ "$NUM_UAVS" -eq 1 ]; then
+if [ "$NUM_UAVS" -eq 0 ]; then
+  if [ "$HEADLESS" = "1" ]; then
+    gz sim -r -s "$PX4_DIR/Tools/simulation/gz/worlds/${WORLD_NAME}.sdf"
+  else
+    gz sim -r "$PX4_DIR/Tools/simulation/gz/worlds/${WORLD_NAME}.sdf"
+  fi
+elif [ "$NUM_UAVS" -eq 1 ]; then
   if [ "$HEADLESS" = "1" ]; then
     HEADLESS=1 PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="$BASE_POSE" \
       make px4_sitl "$UAV_MODEL"
