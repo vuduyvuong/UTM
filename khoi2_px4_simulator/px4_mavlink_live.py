@@ -346,7 +346,8 @@ class LivePX4Link:
         items: List[Tuple[int, float, float, float]] = []
         first_wp = waypoints[0]
         takeoff_alt = max(15.0, min(120.0, float(first_wp.altitude_m or 40.0)))
-        items.append((mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, first_wp.latitude, first_wp.longitude, takeoff_alt))
+        if not snap.armed or snap.relative_altitude_m < 3.0:
+            items.append((mavutil.mavlink.MAV_CMD_NAV_TAKEOFF, first_wp.latitude, first_wp.longitude, takeoff_alt))
         for wp in waypoints:
             alt = max(15.0, min(200.0, float(wp.altitude_m or takeoff_alt)))
             items.append((mavutil.mavlink.MAV_CMD_NAV_WAYPOINT, wp.latitude, wp.longitude, alt))
@@ -373,6 +374,8 @@ class LivePX4Link:
             return False
 
         if auto_start:
+            with self._tx_lock:
+                self._conn.mav.mission_set_current_send(sysid, compid, 0)
             self.set_px4_mode(PX4_MAIN_MODE_AUTO, PX4_SUB_MODE_AUTO_MISSION)
             for _ in range(5):
                 if self.snapshot().armed:

@@ -29,6 +29,7 @@ esac
 export LIBGL_ALWAYS_SOFTWARE=1
 export QT_X11_NO_MITSHM=1
 export GALLIUM_DRIVER=llvmpipe
+export GZ_SIM_RESOURCE_PATH="$PX4_DIR/Tools/simulation/gz/models:$PX4_DIR/Tools/simulation/gz/worlds:${GZ_SIM_RESOURCE_PATH:-}"
 
 echo "================================================================"
 echo " [KHỐI 2] PX4 SITL + Gazebo Da Nang World (${NUM_UAVS} UAV) -> :8001"
@@ -86,28 +87,34 @@ if [ "$NUM_UAVS" -eq 1 ]; then
       make px4_sitl "$UAV_MODEL"
   fi
 else
-  # Multi-UAV: launch instance 0 first (starts Gazebo server/GUI), then instances 1..N-1
+  # Multi-UAV: spawn each x500_i squarely on its own real Da Nang rooftop Vertiport
+  ROOFTOP_POSES=(
+    "28.73,91.66,16.4,0,0,0"
+    "81.01,55.12,17.5,0,0,0"
+    "77.77,102.30,15.1,0,0,0"
+    "210.93,16.51,19.9,0,0,0"
+  )
   for ((i=0; i<NUM_UAVS; i++)); do
-    y_offset=$(( (i - 1) * 4 ))
-    echo "  -> Spawning x500_${i} at pose (0, ${y_offset}, 15.2) on MAVLink UDP $((14540 + i))"
+    pose="${ROOFTOP_POSES[$((i % ${#ROOFTOP_POSES[@]}))]}"
+    echo "  -> Spawning x500_${i} at rooftop pose (${pose}) on MAVLink UDP $((14540 + i))"
     if [ "$i" -eq 0 ]; then
       if [ "$HEADLESS" = "1" ]; then
         HEADLESS=1 PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL=gz_x500 \
-          PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,${y_offset},15.2,0,0,0" \
-          "$PX4_DIR/build/px4_sitl_default/bin/px4" -i 0 &
+          PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="$pose" \
+          "$PX4_DIR/build/px4_sitl_default/bin/px4" -i 0 -d &
       else
         PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL=gz_x500 \
-          PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,${y_offset},15.2,0,0,0" \
-          "$PX4_DIR/build/px4_sitl_default/bin/px4" -i 0 &
+          PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="$pose" \
+          "$PX4_DIR/build/px4_sitl_default/bin/px4" -i 0 -d &
       fi
       PIDS+=($!)
-      sleep 8
+      sleep 10
     else
       PX4_GZ_STANDALONE=1 PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL=gz_x500 \
-        PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="0,${y_offset},15.2,0,0,0" \
-        "$PX4_DIR/build/px4_sitl_default/bin/px4" -i "$i" &
+        PX4_GZ_WORLD="$WORLD_NAME" PX4_GZ_MODEL_POSE="$pose" \
+        "$PX4_DIR/build/px4_sitl_default/bin/px4" -i "$i" -d &
       PIDS+=($!)
-      sleep 3
+      sleep 4
     fi
   done
   wait
