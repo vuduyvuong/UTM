@@ -250,8 +250,7 @@
       <div class="map-overlay-bar">
         <span style="font-weight:700;color:#38bdf8;">UAV:</span>
         <select id="uavSelect" onchange="window.focusSelectedUav()">
-          <option value="uav-1">uav-1 (AUTO.TAKEOFF)</option>
-          <option value="uav-2">uav-2 (AUTO.TAKEOFF)</option>
+          <option value="">-- Chưa có UAV --</option>
         </select>
         <button class="btn btn-green" onclick="window.syncFromVuong()" title="Đồng bộ UAV đã đăng ký từ Vương (:8080)">🔄 Đồng bộ UAV</button>
         <button class="btn btn-slate" onclick="window.setCameraPreset('overview')">🏙️ Toàn cảnh 3D</button>
@@ -525,8 +524,8 @@
     // 6. UAV 3D Models, Drop Pillars, Planned 3D Corridors & Trails
     const uavObjects = {};
     const palette = ['#38bdf8', '#facc15', '#34d399', '#f472b6', '#a78bfa', '#fb923c', '#22d3ee'];
-    const uavColors = { 'uav-1': '#38bdf8', 'uav-2': '#facc15' };
-    let colorCursor = 2;
+    const uavColors = {};
+    let colorCursor = 0;
     let latestState = null;
 
     function colorForUav(uid) {
@@ -756,7 +755,7 @@
     }
 
     function getSelectedUavId() {
-      return document.getElementById('uavSelect').value || 'uav-1';
+      return document.getElementById('uavSelect').value || '';
     }
 
     window.setCameraPreset = function(preset) {

@@ -204,60 +204,6 @@ class PX4SitlEngine:
         self.wind_direction_deg = 75.0
         self.temperature_c = 28.5
         self.uavs: Dict[str, SimulatedUAV] = {}
-        self._init_default_uavs()
-
-    def _init_default_uavs(self) -> None:
-        # UAV 1: Takes off & lands ON LAND at Vertiport Cầu Rồng / Marina ("H" pad, 16.0612, 108.2245)
-        # and flies across open river/park corridors clear of all buildings.
-        uav1_wps = [
-            Waypoint4D(0, "Vertiport Cầu Rồng (Mặt đất)", 16.0612, 108.2245, 78.0),
-            Waypoint4D(1, "Trên vòm Cầu Rồng", 16.0612, 108.2253, 82.0),
-            Waypoint4D(2, "Công viên Bờ Đông", 16.0646, 108.2278, 84.0),
-            Waypoint4D(3, "Công viên Bạch Đằng", 16.0664, 108.2227, 80.0),
-        ]
-        self.uavs["uav-1"] = SimulatedUAV(
-            uav_id="uav-1",
-            system_id=1,
-            callsign="uav-1",
-            flight_plan_id="FP-DANANG-UAV1",
-            waypoints=uav1_wps,
-            latitude=uav1_wps[0].latitude,
-            longitude=uav1_wps[0].longitude,
-            altitude_agl_m=0.0,
-            target_altitude_m=uav1_wps[0].altitude_m,
-            groundspeed_m_s=0.0,
-            target_speed_m_s=13.5,
-            heading_deg=90.0,
-            current_wp_idx=1,
-            flight_mode="AUTO.TAKEOFF",
-            landed_state="TAKING_OFF",
-        )
-
-        # UAV 2: Takes off & lands ON LAND at Công viên Bờ Đông (16.0646, 108.2278)
-        # and patrols north over Song Han Bridge clear of all buildings.
-        uav2_wps = [
-            Waypoint4D(0, "Bãi đáp Công viên Bờ Đông (Mặt đất)", 16.0646, 108.2278, 96.0),
-            Waypoint4D(1, "Trên Cầu Sông Hàn", 16.0723, 108.2256, 100.0),
-            Waypoint4D(2, "Sông Hàn Bắc", 16.0770, 108.2254, 102.0),
-            Waypoint4D(3, "Sông Hàn Giữa", 16.0695, 108.2258, 98.0),
-        ]
-        self.uavs["uav-2"] = SimulatedUAV(
-            uav_id="uav-2",
-            system_id=2,
-            callsign="uav-2",
-            flight_plan_id="FP-DANANG-UAV2",
-            waypoints=uav2_wps,
-            latitude=uav2_wps[0].latitude,
-            longitude=uav2_wps[0].longitude,
-            altitude_agl_m=0.0,
-            target_altitude_m=uav2_wps[0].altitude_m,
-            groundspeed_m_s=0.0,
-            target_speed_m_s=11.8,
-            heading_deg=82.0,
-            current_wp_idx=1,
-            flight_mode="AUTO.TAKEOFF",
-            landed_state="TAKING_OFF",
-        )
 
     def register_flight_plan(self, plan_payload: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -279,8 +225,15 @@ class PX4SitlEngine:
             or src.get("droneId")
             or plan_payload.get("uav_id")
             or plan_payload.get("droneId")
-            or "uav-1"
+            or ""
         ).strip()
+        if not uav_id:
+            return {
+                "status": "REJECTED",
+                "eventId": event_id,
+                "reason": "MISSING_UAV_ID",
+                "receiver": "KHOI2_PX4_SIMULATOR",
+            }
         flight_plan_id = str(
             src.get("flightId")
             or src.get("flightPlanId")

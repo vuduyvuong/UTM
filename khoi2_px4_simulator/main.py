@@ -72,7 +72,7 @@ VUONG_REGISTERED_UAVS_URL = os.environ.get(
 
 
 class CommandRequest(BaseModel):
-    uav_id: str = Field(default="uav-1", description="Mã UAV nhận lệnh (vd: uav-1, uav-2)")
+    uav_id: str = Field(..., description="Mã UAV nhận lệnh (serialNumber từ Khối 1)")
     command_type: str = Field(
         ...,
         description="Loại lệnh: CHANGE_ALTITUDE | CHANGE_SPEED | CHANGE_HEADING | COMPOUND | HOLD_POSITION | RESUME_MISSION | RTL | TAKEOFF | LAND",
@@ -419,9 +419,9 @@ async def ws_telemetry_endpoint(websocket: WebSocket) -> None:
             msg_text = await websocket.receive_text()
             try:
                 data = json.loads(msg_text)
-                if isinstance(data, dict) and data.get("command_type"):
+                if isinstance(data, dict) and data.get("command_type") and data.get("uav_id"):
                     engine.execute_command(
-                        uav_id=str(data.get("uav_id", "uav-1")),
+                        uav_id=str(data["uav_id"]),
                         command_type=str(data["command_type"]),
                         parameters=data.get("parameters") or {},
                     )

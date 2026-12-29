@@ -23,10 +23,27 @@ def test_khoi2_mavlink_to_backend_to_sqlite_accuracy(tmp_path: Path):
     db_file = tmp_path / "test_khoi2.sqlite3"
     store = Khoi2SQLiteStore(db_path=db_file)
     engine = PX4SitlEngine()
+    assert engine.uavs == {}
+
+    engine.register_flight_plan(
+        {
+            "eventId": "evt-test-init",
+            "eventType": "flightplan.accepted",
+            "flightPlan": {
+                "flightId": "FP-TEST-01",
+                "serialNumber": "UAV-TEST-01",
+                "status": "APPROVED",
+                "waypoints": [
+                    {"name": "WP1", "latitude": 16.0612, "longitude": 108.2245, "altitude": 78},
+                    {"name": "WP2", "latitude": 16.0646, "longitude": 108.2278, "altitude": 84},
+                ],
+            },
+        }
+    )
 
     session = store.create_session(title="Test Session", source_mode=engine.source_mode)
     packets = engine.step(0.5)
-    assert len(packets) >= 2
+    assert len(packets) == 1
 
     pkt = packets[0]
     row_id = store.insert_telemetry(session["session_id"], pkt)
@@ -67,7 +84,7 @@ def test_khoi2_command_and_flight_plan_api():
                 "flightPlan": {
                     "flightId": "FP-VUONG-2026",
                     "droneId": "11111111-2222-3333-4444-555555555555",
-                    "serialNumber": "uav-1",
+                    "serialNumber": "UAV-TEST-01",
                     "status": "APPROVED",
                     "waypoints": [
                         {"name": "Vertiport Cầu Rồng", "latitude": 16.0612, "longitude": 108.2245, "altitude": 78},
@@ -86,7 +103,7 @@ def test_khoi2_command_and_flight_plan_api():
         cmd_res = client.post(
             "/api/commands",
             json={
-                "uav_id": "uav-1",
+                "uav_id": "UAV-TEST-01",
                 "command_type": "CHANGE_ALTITUDE",
                 "parameters": {"target_altitude_m": 110.0},
             },
@@ -114,7 +131,7 @@ def test_khoi2_command_and_flight_plan_api():
         comp_res = client.post(
             "/api/commands",
             json={
-                "uav_id": "uav-1",
+                "uav_id": "UAV-TEST-01",
                 "command_type": "COMPOUND",
                 "parameters": {
                     "target_altitude_m": 125.0,
@@ -132,7 +149,7 @@ def test_khoi2_command_and_flight_plan_api():
         zero_spd_res = client.post(
             "/api/commands",
             json={
-                "uav_id": "uav-1",
+                "uav_id": "UAV-TEST-01",
                 "command_type": "CHANGE_SPEED",
                 "parameters": {"target_speed_mps": 0.0},
             },
