@@ -99,7 +99,7 @@ class FlightTrajectoryRecallTests {
                         "altitude", 20.0
                 ))))
                 .andExpect(status().isOk());
-        assertEquals(0, snapshots.count());
+        assertEquals(0, snapshots.countByFlightId(plan.getId()));
 
         // 2. Khung 1: bay thẳng 6 điểm + 1 điểm đổi hướng >= 15° -> nén RDP
         Instant t0 = Instant.now();
@@ -157,6 +157,74 @@ class FlightTrajectoryRecallTests {
         mvc.perform(get("/api/flights/{id}/trajectory-history", plan.getId()).session(adminSession))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.plannedWaypoints.length()").value(2));
+    }
+
+    @Test
+    void acceptsNestedCurrentPositionFromKhoi4AndDeduplicatesLanded() throws Exception {
+        UserAccount op = createUser("recall_k4_op", "OPERATOR");
+
+        Drone drone = new Drone();
+        drone.setOwner(op);
+        drone.setModel("DJI-M350");
+        drone.setSerialNumber("K4-" + UUID.randomUUID().toString().substring(0, 6));
+        drone.setDroneType(DroneType.MULTIROTOR);
+        drone.setMaxFlightTime(30);
+        drone.setMaxSpeed(20.0);
+        drone.setRegistrationStatus(RegistrationStatus.APPROVED);
+        drone = drones.save(drone);
+
+        Instant start = Instant.now().plus(1, ChronoUnit.MINUTES);
+        Instant end = start.plus(15, ChronoUnit.MINUTES);
+        FlightPlan plan = new FlightPlan();
+        plan.setDrone(drone);
+        plan.setOperator(op);
+        plan.setStartTime(start);
+        plan.setEndTime(end);
+        plan.setDepartureName("Cau Rong");
+        plan.setDestinationName("Song Han");
+        plan.setStatus(FlightStatus.APPROVED);
+        plan.setTrajectoryJson(mapper.writeValueAsString(List.of(
+                Map.of("latitude", 16.0612, "longitude", 108.2245, "altitude", 60.0, "time", start.toString()),
+                Map.of("latitude", 16.0723, "longitude", 108.2256, "altitude", 60.0, "time", end.toString())
+        )));
+        plan = flights.save(plan);
+
+        Instant t0 = Instant.now();
+        postNestedKhoi4Telemetry(plan.getId(), drone.getSerialNumber(), 16.0612, 108.2245, 60.0, 0.0, 10.0, "FLYING", t0);
+        postNestedKhoi4Telemetry(plan.getId(), drone.getSerialNumber(), 16.0650, 108.2250, 60.0, 25.0, 10.0, "FLYING", t0.plusSeconds(4));
+        postNestedKhoi4Telemetry(plan.getId(), drone.getSerialNumber(), 16.0723, 108.2256, 0.0, 0.0, 0.0, "LANDED", t0.plusSeconds(8));
+        // Duplicate LANDED packet should be ignored cleanly
+        postNestedKhoi4Telemetry(plan.getId(), drone.getSerialNumber(), 16.0723, 108.2256, 0.0, 0.0, 0.0, "LANDED", t0.plusSeconds(10));
+
+        List<FlightTrajectorySnapshot> saved = snapshots.findByFlightIdOrderByWindowIndexAsc(plan.getId());
+        assertEquals(1, saved.size());
+        assertEquals(SnapshotFlushReason.LANDED, saved.get(0).getFlushReason());
+        assertEquals(3, saved.get(0).getRawPointCount());
+        assertEquals(16.0723, saved.get(0).getEndLatitude(), 1e-6);
+    }
+
+    private void postNestedKhoi4Telemetry(UUID flightId, String droneId, double lat, double lon, double alt,
+                                          double heading, double speed, String flightState, Instant ts) throws Exception {
+        Map<String, Object> currentPos = new LinkedHashMap<>();
+        currentPos.put("latitude", lat);
+        currentPos.put("longitude", lon);
+        currentPos.put("altitudeM", alt);
+        currentPos.put("headingDeg", heading);
+        currentPos.put("groundSpeedMps", speed);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("schemaVersion", "1.0");
+        body.put("eventType", "monitoring.progress");
+        body.put("flightId", flightId.toString());
+        body.put("droneId", droneId);
+        body.put("flightState", flightState);
+        body.put("timestampUtc", ts.toString());
+        body.put("currentPosition", currentPos);
+
+        mvc.perform(post("/api/integration/monitoring-updates")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(mapper.writeValueAsString(body)))
+                .andExpect(status().isOk());
     }
 
     private void postTelemetry(UUID flightId, UUID droneId, double lat, double lon, double alt,

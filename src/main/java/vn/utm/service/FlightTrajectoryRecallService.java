@@ -69,8 +69,13 @@ public class FlightTrajectoryRecallService {
         if (flightId == null)
             return;
 
+        Map<?, ?> currentPos = payload.get("currentPosition") instanceof Map<?, ?> cp ? cp : Collections.emptyMap();
         Double lat = parseDouble(firstNonNull(payload, "latitude", "lat"));
+        if (lat == null)
+            lat = parseDouble(firstNonNull(currentPos, "latitude", "lat"));
         Double lon = parseDouble(firstNonNull(payload, "longitude", "lon", "lng"));
+        if (lon == null)
+            lon = parseDouble(firstNonNull(currentPos, "longitude", "lon", "lng"));
         if (lat == null || lon == null || !Double.isFinite(lat) || !Double.isFinite(lon))
             return;
 
@@ -84,10 +89,27 @@ public class FlightTrajectoryRecallService {
             return;
 
         Double alt = parseDouble(firstNonNull(payload, "altitude", "alt", "relative_alt"));
+        if (alt == null)
+            alt = parseDouble(firstNonNull(currentPos, "altitudeM", "altitude", "alt", "relative_alt"));
         Double speed = parseDouble(firstNonNull(payload, "speed", "groundspeed", "groundSpeed"));
+        if (speed == null)
+            speed = parseDouble(firstNonNull(currentPos, "groundSpeedMps", "speed", "groundspeed", "groundSpeed"));
         Double explicitHeading = parseDouble(firstNonNull(payload, "heading", "yaw"));
+        if (explicitHeading == null)
+            explicitHeading = parseDouble(firstNonNull(currentPos, "headingDeg", "heading", "yaw"));
         Instant timestamp = parseTimestamp(firstNonNull(payload, "timestampUtc", "timestamp", "time"));
         String stateRaw = stringValue(firstNonNull(payload, "flightState", "flight_state", "status"));
+        SnapshotFlushReason preTerminalReason = resolveTerminalReason(stateRaw);
+        if (preTerminalReason != null && !activeBuffers.containsKey(flightId)) {
+            boolean alreadyTerminated = snapshots.findTopByFlightIdOrderByWindowIndexDesc(flightId)
+                    .map(s -> s.getFlushReason() == SnapshotFlushReason.LANDED
+                            || s.getFlushReason() == SnapshotFlushReason.COMPLETED
+                            || s.getFlushReason() == SnapshotFlushReason.CANCELLED)
+                    .orElse(false);
+            if (alreadyTerminated) {
+                return;
+            }
+        }
 
         RecallBuffer buffer = activeBuffers.computeIfAbsent(flightId, id -> {
             int nextIndex = snapshots.findTopByFlightIdOrderByWindowIndexDesc(id)
@@ -490,7 +512,9 @@ public class FlightTrajectoryRecallService {
         return diff > 180.0 ? 360.0 - diff : diff;
     }
 
-    private static Object firstNonNull(Map<String, Object> map, String... keys) {
+    private static Object firstNonNull(Map<?, ?> map, String... keys) {
+        if (map == null || map.isEmpty())
+            return null;
         for (String key : keys) {
             if (map.containsKey(key) && map.get(key) != null)
                 return map.get(key);
