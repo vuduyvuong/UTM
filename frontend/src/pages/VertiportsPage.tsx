@@ -1,13 +1,39 @@
 import * as React from 'react'
 import * as maplibregl from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { CheckCircle2, LocateFixed, MapPin, Plus, RefreshCw, Search, Trash2, XCircle } from 'lucide-react'
+import { CheckCircle2, LocateFixed, Plus, RefreshCw, Search, Trash2, XCircle } from 'lucide-react'
 import { api } from '@/lib/api'
 import type { UserAccount, VertiportRow } from '@/types/utm'
+import { IconAction } from '@/components/common/IconAction'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
 import { toast } from '@/components/ui/toast'
 
 const RUNWAY_DIR_OPTIONS = [
@@ -203,7 +229,7 @@ function VertiportMapPicker({
   }
 
   return (
-    <div className="space-y-2">
+    <div className="flex h-full flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[200px]">
           <Input
@@ -229,7 +255,7 @@ function VertiportMapPicker({
       </div>
       <div
         ref={containerRef}
-        className="h-64 w-full overflow-hidden rounded-lg border"
+        className="min-h-[340px] w-full flex-1 overflow-hidden rounded-lg border"
       />
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>Click trực tiếp lên bản đồ hoặc kéo ghim đỏ để chọn đúng vị trí nhà/tòa nhà làm sân đáp.</span>
@@ -412,192 +438,97 @@ export function VertiportsPage({
   const pendingCount = rows.filter((r) => r.approvalStatus === 'PENDING').length
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <MapPin className="size-4 text-primary" />
-              Danh mục & Đăng ký Sân đáp UAV (Vertiports)
-            </CardTitle>
-            <CardDescription>
-              Chọn vị trí trực tiếp trên bản đồ để đăng ký bãi cất/hạ cánh trên nóc nhà, mặt đất hoặc đường băng cánh bằng ({approvedCount} đã duyệt · {pendingCount} chờ duyệt).
+          <div className="flex flex-col gap-1">
+            <CardTitle className="text-base">Danh sách sân đáp UAV (Vertiports)</CardTitle>
+            <CardDescription className="tabular-nums">
+              {loading
+                ? 'Đang tải...'
+                : `${rows.length} sân đáp (${approvedCount} đã duyệt · ${pendingCount} chờ duyệt)`}
             </CardDescription>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => void loadData()} disabled={loading}>
-              <RefreshCw className="mr-1.5 size-3.5" />
-              Làm mới
-            </Button>
-            <Button size="sm" onClick={() => setShowForm((v) => !v)}>
-              <Plus className="mr-1.5 size-3.5" />
-              {showForm ? 'Đóng form' : 'Đăng ký sân đáp mới'}
-            </Button>
+            <IconAction label="Làm mới" variant="outline" onClick={() => void loadData()}>
+              <RefreshCw />
+            </IconAction>
+            <IconAction label="Đăng ký sân đáp" variant="default" onClick={() => setShowForm(true)}>
+              <Plus />
+            </IconAction>
           </div>
         </CardHeader>
 
-        {showForm && (
-          <CardContent className="border-t pt-4">
-            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-              {/* Interactive 2D Map Location Picker */}
-              <VertiportMapPicker
-                lat={latitude}
-                lng={longitude}
-                existingPads={rows}
-                onPick={(nextLat, nextLng, resolvedAddress) => {
-                  setLatitude(nextLat)
-                  setLongitude(nextLng)
-                  if (resolvedAddress) setAddress(resolvedAddress)
-                }}
+        <CardContent className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                className="pl-8"
+                placeholder="Tìm theo mã, tên, địa chỉ..."
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
               />
-
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium">Tên sân đáp *</label>
-                  <Input
-                    placeholder="Vd: Sân đáp Hòa Xuân / Nóc tòa nhà FPT"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium">Địa chỉ / Khu vực (tự điền từ bản đồ)</label>
-                  <Input
-                    placeholder="Chọn trên bản đồ hoặc nhập địa chỉ..."
-                    value={address}
-                    onChange={(e) => setAddress(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium">Loại sân đáp *</label>
-                  <select
-                    className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                    value={padType}
-                    onChange={(e) => handlePadTypeChange(e.target.value)}
-                  >
-                    <option value="ROOFTOP_MULTIROTOR">Nóc tòa nhà (Đa cánh quạt)</option>
-                    <option value="GROUND_FIXED_WING">Mặt đất / Đường băng (UAV cánh bằng)</option>
-                    <option value="VTOL_HYBRID">Sân đáp VTOL / Lai</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-medium">Mã sân đáp (để trống tự sinh)</label>
-                  <Input placeholder="Vd: VP-HX-01" value={code} onChange={(e) => setCode(e.target.value)} />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium">Chiều rộng × Chiều dài (m)</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Input type="number" step="0.5" min="4" value={widthM} onChange={(e) => setWidthM(e.target.value)} title="Chiều rộng (m)" />
-                    <Input type="number" step="0.5" min="4" value={lengthM} onChange={(e) => setLengthM(e.target.value)} title="Chiều dài (m)" />
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium">Cao độ sân (m) · Sức chứa (UAV)</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <Input type="number" step="0.5" value={elevationM} onChange={(e) => setElevationM(e.target.value)} title="Cao độ mặt sân (m)" />
-                    <Input type="number" step="1" min="1" max="50" value={capacity} onChange={(e) => setCapacity(e.target.value)} title="Sức chứa UAV" />
-                  </div>
-                </div>
-
-                {padType !== 'ROOFTOP_MULTIROTOR' && (
-                  <div>
-                    <label className="mb-1 block text-xs font-medium">Hướng đường băng chạy đà</label>
-                    <select
-                      className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                      value={yawDeg}
-                      onChange={(e) => setYawDeg(e.target.value)}
-                    >
-                      {RUNWAY_DIR_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-                <div>
-                  <label className="mb-1 block text-xs font-medium">Tải trọng UAV tối đa (kg)</label>
-                  <Input type="number" step="1" min="1" value={maxUavWeightKg} onChange={(e) => setMaxUavWeightKg(e.target.value)} />
-                </div>
-                <div className={padType === 'ROOFTOP_MULTIROTOR' ? 'md:col-span-2' : ''}>
-                  <label className="mb-1 block text-xs font-medium">Mô tả kỹ thuật / ghi chú an toàn</label>
-                  <Input
-                    placeholder="Hướng tiếp cận, chướng ngại vật, đèn báo..."
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2">
-                <Button type="button" variant="outline" size="sm" onClick={() => setShowForm(false)}>
-                  Hủy
-                </Button>
-                <Button type="submit" size="sm" disabled={submitting}>
-                  {submitting ? 'Đang gửi...' : isStaff ? 'Tạo & Phê duyệt ngay' : 'Gửi hồ sơ đăng ký sân đáp'}
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        )}
-
-        <CardContent className="border-t pt-4">
-          <div className="mb-4 flex flex-wrap items-center gap-2">
-            <Input
-              className="max-w-xs"
-              placeholder="Tìm theo mã, tên, địa chỉ..."
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-            />
-            <select
-              className="h-9 rounded-md border bg-background px-3 text-sm"
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-            >
-              <option value="ALL">Mọi loại sân đáp</option>
-              <option value="ROOFTOP_MULTIROTOR">Nóc tòa nhà (Đa cánh quạt)</option>
-              <option value="GROUND_FIXED_WING">Đường băng (Cánh bằng)</option>
-              <option value="VTOL_HYBRID">VTOL / Lai</option>
-            </select>
-            <select
-              className="h-9 rounded-md border bg-background px-3 text-sm"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              <option value="ALL">Mọi trạng thái</option>
-              <option value="APPROVED">Đã duyệt</option>
-              <option value="PENDING">Chờ duyệt</option>
-              <option value="REJECTED">Từ chối</option>
-            </select>
+            </div>
+            <Select value={typeFilter} onValueChange={(v) => v && setTypeFilter(v)}>
+              <SelectTrigger className="w-56">
+                <SelectValue>
+                  {typeFilter === 'ALL' ? 'Mọi loại sân đáp' : PAD_TYPE_LABELS[typeFilter] || typeFilter}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="ALL">Mọi loại sân đáp</SelectItem>
+                  <SelectItem value="ROOFTOP_MULTIROTOR">Nóc tòa nhà (Đa cánh quạt)</SelectItem>
+                  <SelectItem value="GROUND_FIXED_WING">Đường băng (Cánh bằng)</SelectItem>
+                  <SelectItem value="VTOL_HYBRID">VTOL / Lai</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <Select value={statusFilter} onValueChange={(v) => v && setStatusFilter(v)}>
+              <SelectTrigger className="w-44">
+                <SelectValue>
+                  {statusFilter === 'ALL'
+                    ? 'Mọi trạng thái'
+                    : STATUS_BADGE[statusFilter]?.label || statusFilter}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  <SelectItem value="ALL">Mọi trạng thái</SelectItem>
+                  <SelectItem value="APPROVED">Đã duyệt</SelectItem>
+                  <SelectItem value="PENDING">Chờ duyệt</SelectItem>
+                  <SelectItem value="REJECTED">Từ chối</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-sm">
-              <thead>
-                <tr className="border-b text-left text-xs uppercase text-muted-foreground">
-                  <th className="py-2 pr-3">Mã / Tên sân đáp</th>
-                  <th className="py-2 pr-3">Loại</th>
-                  <th className="py-2 pr-3">Vị trí & Cao độ</th>
-                  <th className="py-2 pr-3">Kích thước / Hướng</th>
-                  <th className="py-2 pr-3">Trạng thái</th>
-                  <th className="py-2 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
+          <div className="overflow-x-auto rounded-lg border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Mã / Tên sân đáp</TableHead>
+                  <TableHead>Loại</TableHead>
+                  <TableHead>Vị trí & Cao độ</TableHead>
+                  <TableHead>Kích thước / Hướng</TableHead>
+                  <TableHead>Trạng thái</TableHead>
+                  <TableHead className="text-right">Thao tác</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {loading ? (
-                  <tr>
-                    <td colSpan={6} className="py-6 text-center text-muted-foreground">
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
                       Đang tải danh sách sân đáp...
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ) : rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-6 text-center text-muted-foreground">
+                  <TableRow>
+                    <TableCell colSpan={6} className="py-8 text-center text-muted-foreground">
                       Chưa có sân đáp nào phù hợp bộ lọc.
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ) : (
                   rows.map((r) => {
                     const st = STATUS_BADGE[r.approvalStatus] || {
@@ -606,25 +537,25 @@ export function VertiportsPage({
                     }
                     const canDelete = isStaff || r.ownerUsername === me.username
                     return (
-                      <tr key={r.id} className="border-b last:border-0 hover:bg-muted/30">
-                        <td className="py-2.5 pr-3">
-                          <div className="font-semibold">{r.name}</div>
+                      <TableRow key={r.id}>
+                        <TableCell>
+                          <div className="font-medium">{r.name}</div>
                           <div className="text-xs text-muted-foreground">
                             <span className="font-mono">{r.code}</span>
                             {r.address ? ` · ${r.address}` : ''}
                             {r.ownerUsername ? ` · Chủ hồ sơ: ${r.ownerUsername}` : ''}
                           </div>
-                        </td>
-                        <td className="py-2.5 pr-3 text-xs">
+                        </TableCell>
+                        <TableCell className="text-sm">
                           {PAD_TYPE_LABELS[r.padType] || r.padType}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono text-xs">
+                        </TableCell>
+                        <TableCell className="font-mono text-xs tabular-nums">
                           <div>
                             {r.latitude.toFixed(5)}, {r.longitude.toFixed(5)}
                           </div>
                           <div className="text-muted-foreground">Cao độ: {r.elevationM} m</div>
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono text-xs">
+                        </TableCell>
+                        <TableCell className="font-mono text-xs tabular-nums">
                           <div>
                             {r.widthM} × {r.lengthM} m
                           </div>
@@ -633,52 +564,183 @@ export function VertiportsPage({
                               ? `Sức chứa ${r.capacity} UAV`
                               : `Hướng ${formatDirectionLabel(r.yawDeg)} · ${r.capacity} UAV`}
                           </div>
-                        </td>
-                        <td className="py-2.5 pr-3">
+                        </TableCell>
+                        <TableCell>
                           <Badge variant="outline" className={st.className}>
                             {st.label}
                           </Badge>
                           {r.approvalNote && (
-                            <div className="mt-0.5 max-w-[200px] truncate text-[11px] text-muted-foreground" title={r.approvalNote}>
+                            <div className="mt-0.5 max-w-[200px] truncate text-xs text-muted-foreground" title={r.approvalNote}>
                               {r.approvalNote}
                             </div>
                           )}
-                        </td>
-                        <td className="py-2.5 text-right">
+                        </TableCell>
+                        <TableCell className="text-right">
                           <div className="flex items-center justify-end gap-1">
                             {isStaff && r.approvalStatus === 'PENDING' && (
                               <>
-                                <Button size="sm" variant="outline" onClick={() => void handleApprove(r)}>
-                                  <CheckCircle2 className="mr-1 size-3.5 text-emerald-600" />
-                                  Duyệt
-                                </Button>
-                                <Button size="sm" variant="outline" onClick={() => void handleReject(r)}>
-                                  <XCircle className="mr-1 size-3.5 text-rose-600" />
-                                  Từ chối
-                                </Button>
+                                <IconAction label="Duyệt sân đáp" onClick={() => void handleApprove(r)}>
+                                  <CheckCircle2 />
+                                </IconAction>
+                                <IconAction label="Từ chối sân đáp" onClick={() => void handleReject(r)}>
+                                  <XCircle />
+                                </IconAction>
                               </>
                             )}
                             {canDelete && (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => void handleDelete(r)}
-                                title="Xóa sân đáp"
-                              >
-                                <Trash2 className="size-3.5 text-rose-500" />
-                              </Button>
+                              <IconAction label="Xóa sân đáp" onClick={() => void handleDelete(r)}>
+                                <Trash2 />
+                              </IconAction>
                             )}
                           </div>
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     )
                   })
                 )}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         </CardContent>
       </Card>
+
+      {/* Register Vertiport Dialog (Fullscreen giống form Đăng ký kế hoạch bay 4D) */}
+      <Dialog open={showForm} onOpenChange={(open) => !submitting && setShowForm(open)}>
+        <DialogContent className="inset-0 top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col overflow-hidden rounded-none p-5 sm:max-w-none">
+          <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col gap-4">
+            <DialogHeader className="shrink-0">
+              <DialogTitle>Đăng ký sân đáp UAV mới</DialogTitle>
+              <DialogDescription>
+                Chọn vị trí trực tiếp trên bản đồ 2D bên phải và điền thông số kỹ thuật sân đáp bên trái.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto lg:grid-cols-12 lg:overflow-hidden">
+              <div className="lg:col-span-5 lg:overflow-y-auto lg:pr-2">
+                <FieldGroup>
+                  <Field>
+                    <FieldLabel htmlFor="vp-name">Tên sân đáp *</FieldLabel>
+                    <Input
+                      id="vp-name"
+                      placeholder="Vd: Sân đáp Hòa Xuân / Nóc tòa nhà FPT"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      required
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="vp-address">Địa chỉ / Khu vực</FieldLabel>
+                    <Input
+                      id="vp-address"
+                      placeholder="Chọn trên bản đồ hoặc nhập địa chỉ..."
+                      value={address}
+                      onChange={(e) => setAddress(e.target.value)}
+                    />
+                  </Field>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel>Loại sân đáp *</FieldLabel>
+                      <Select value={padType} onValueChange={(v) => v && handlePadTypeChange(v)}>
+                        <SelectTrigger>
+                          <SelectValue>{PAD_TYPE_LABELS[padType] || padType}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            <SelectItem value="ROOFTOP_MULTIROTOR">Nóc tòa nhà (Đa cánh quạt)</SelectItem>
+                            <SelectItem value="GROUND_FIXED_WING">Mặt đất / Đường băng (UAV cánh bằng)</SelectItem>
+                            <SelectItem value="VTOL_HYBRID">Sân đáp VTOL / Lai</SelectItem>
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="vp-code">Mã sân đáp (để trống tự sinh)</FieldLabel>
+                      <Input id="vp-code" placeholder="Vd: VP-HX-01" value={code} onChange={(e) => setCode(e.target.value)} />
+                    </Field>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field>
+                      <FieldLabel>Chiều rộng × Chiều dài (m)</FieldLabel>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input type="number" step="0.5" min="4" value={widthM} onChange={(e) => setWidthM(e.target.value)} title="Chiều rộng (m)" />
+                        <Input type="number" step="0.5" min="4" value={lengthM} onChange={(e) => setLengthM(e.target.value)} title="Chiều dài (m)" />
+                      </div>
+                    </Field>
+                    <Field>
+                      <FieldLabel>Cao độ (m) · Sức chứa (UAV)</FieldLabel>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Input type="number" step="0.5" value={elevationM} onChange={(e) => setElevationM(e.target.value)} title="Cao độ mặt sân (m)" />
+                        <Input type="number" step="1" min="1" max="50" value={capacity} onChange={(e) => setCapacity(e.target.value)} title="Sức chứa UAV" />
+                      </div>
+                    </Field>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {padType !== 'ROOFTOP_MULTIROTOR' && (
+                      <Field>
+                        <FieldLabel>Hướng đường băng chạy đà</FieldLabel>
+                        <Select value={yawDeg} onValueChange={(v) => v && setYawDeg(v)}>
+                          <SelectTrigger>
+                            <SelectValue>
+                              {RUNWAY_DIR_OPTIONS.find((o) => o.value === yawDeg)?.label || yawDeg}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              {RUNWAY_DIR_OPTIONS.map((opt) => (
+                                <SelectItem key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </SelectItem>
+                              ))}
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                    )}
+                    <Field>
+                      <FieldLabel htmlFor="vp-weight">Tải trọng UAV tối đa (kg)</FieldLabel>
+                      <Input id="vp-weight" type="number" step="1" min="1" value={maxUavWeightKg} onChange={(e) => setMaxUavWeightKg(e.target.value)} />
+                    </Field>
+                  </div>
+
+                  <Field>
+                    <FieldLabel htmlFor="vp-desc">Mô tả kỹ thuật / ghi chú an toàn</FieldLabel>
+                    <Input
+                      id="vp-desc"
+                      placeholder="Hướng tiếp cận, chướng ngại vật, đèn báo..."
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
+                  </Field>
+                </FieldGroup>
+              </div>
+
+              <div className="flex min-h-[360px] flex-col lg:col-span-7">
+                <VertiportMapPicker
+                  lat={latitude}
+                  lng={longitude}
+                  existingPads={rows}
+                  onPick={(nextLat, nextLng, resolvedAddress) => {
+                    setLatitude(nextLat)
+                    setLongitude(nextLng)
+                    if (resolvedAddress) setAddress(resolvedAddress)
+                  }}
+                />
+              </div>
+            </div>
+
+            <DialogFooter className="shrink-0">
+              <Button type="button" variant="outline" onClick={() => setShowForm(false)} disabled={submitting}>
+                Hủy
+              </Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? 'Đang gửi...' : isStaff ? 'Tạo & Phê duyệt ngay' : 'Gửi hồ sơ đăng ký sân đáp'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

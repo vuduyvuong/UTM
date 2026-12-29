@@ -390,7 +390,7 @@ export function UsersPage({ me }: UsersPageProps) {
                         <div className="flex items-center justify-end gap-1">
                           {row.accountType === 'BUSINESS' && (
                             <IconAction
-                              label="Xem nhân sự Crew"
+                              label="Xem tổ bay"
                               onClick={() => {
                                 setCrewActiveFilter('true')
                                 setCrewFullscreen(false)
@@ -621,7 +621,7 @@ export function UsersPage({ me }: UsersPageProps) {
         >
           <DialogHeader className="flex flex-row items-start justify-between gap-3 pr-8">
             <div className="flex flex-col gap-1">
-              <DialogTitle>Nhân sự điều khiển (Crew)</DialogTitle>
+              <DialogTitle>Quản lý tổ bay</DialogTitle>
               <DialogDescription>
                 {crewOwner &&
                   `Doanh nghiệp: ${crewOwner.companyName || crewOwner.fullName} (${crewOwner.taxCode || crewOwner.username})`}
@@ -686,20 +686,20 @@ export function UsersPage({ me }: UsersPageProps) {
                   <TableHead>Liên hệ</TableHead>
                   <TableHead>Chứng chỉ</TableHead>
                   <TableHead>Tình trạng &amp; Xác thực</TableHead>
-                  {(isManager || isAdmin) && <TableHead className="text-right">Thao tác</TableHead>}
+                  {isManager && <TableHead className="text-right">Thao tác</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {crewLoading ? (
                   <TableRow>
-                    <TableCell colSpan={5}>
+                    <TableCell colSpan={isManager ? 5 : 4}>
                       <Skeleton className="h-12 w-full" />
                     </TableCell>
                   </TableRow>
                 ) : crewItems.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} className="h-20 text-center text-muted-foreground">
-                      Chưa có nhân sự Crew trong phạm vi này.
+                    <TableCell colSpan={isManager ? 5 : 4} className="h-20 text-center text-muted-foreground">
+                      Chưa có thành viên tổ bay trong phạm vi này.
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -746,7 +746,7 @@ export function UsersPage({ me }: UsersPageProps) {
                             )}
                           </div>
                         </TableCell>
-                        {(isManager || isAdmin) && (
+                        {isManager && (
                           <TableCell>
                             <div className="flex items-center justify-end gap-1">
                               {isManager && active && (

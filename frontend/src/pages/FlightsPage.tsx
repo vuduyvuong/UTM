@@ -16,6 +16,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldAlert,
   Sparkles,
   Square,
   Trash2,
@@ -134,8 +135,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
   const [size, setSize] = React.useState('10')
   const [sort, setSort] = React.useState('created_at,desc')
   const [isActive, setIsActive] = React.useState('true')
-  const [statusFilter, setStatusFilter] = React.useState('PENDING,APPROVED')
-  const [flightTab, setFlightTab] = React.useState<'live' | 'pending' | 'history'>('pending')
+  const [statusFilter, setStatusFilter] = React.useState('ALL')
   const [keyword, setKeyword] = React.useState('')
   const [searchTerm, setSearchTerm] = React.useState('')
   const [totalPages, setTotalPages] = React.useState(0)
@@ -193,6 +193,9 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
 
   // Trajectory preview Dialog
   const [routeDetailRow, setRouteDetailRow] = React.useState<FlightPlan | null>(null)
+
+  // Strategic 4D check Dialog
+  const [strategicTarget, setStrategicTarget] = React.useState<FlightPlan | null>(null)
 
   // Confirm Dialog
   const [confirmState, setConfirmState] = React.useState<{
@@ -964,28 +967,6 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
       </CardHeader>
 
       <CardContent className="flex flex-col gap-4">
-        <div role="tablist" aria-label="Nhóm chuyến bay" className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-lg bg-muted p-1">
-          {([
-            ['live', 'Đang bay (Live)', 'ACTIVE'],
-            ['pending', 'Chờ phê duyệt', 'PENDING,APPROVED'],
-            ['history', 'Lịch sử chuyến bay', 'COMPLETED,REJECTED,CANCELLED'],
-          ] as const).map(([tab, label, filter]) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={flightTab === tab}
-              className={`whitespace-nowrap rounded-md px-3 py-2 text-sm font-medium transition-colors ${flightTab === tab ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-              onClick={() => {
-                setFlightTab(tab)
-                setStatusFilter(filter)
-                setPage(0)
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
         {/* Toolbar */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative min-w-[200px] flex-1">
@@ -1298,6 +1279,15 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                           {active && isOwner && row.status === 'COMPLETED' && (
                             <IconAction label="Xem lộ trình bay" onClick={() => openTracker(row)}>
                               <MapIcon />
+                            </IconAction>
+                          )}
+
+                          {active && ['PENDING', 'APPROVED'].includes(row.status) && (
+                            <IconAction
+                              label="Kiểm tra xung đột 4D"
+                              onClick={() => setStrategicTarget(row)}
+                            >
+                              <ShieldAlert />
                             </IconAction>
                           )}
 
@@ -2013,40 +2003,54 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
           ? `${Math.floor(durationMinutes / 60)}g ${durationMinutes % 60}p`
           : `${durationMinutes} phút`
       return (
-        <div className="flex flex-col gap-3">
-          <PageInspector
-            title={`${flight.departureName || 'Điểm đi'} → ${flight.destinationName || 'Điểm đến'}`}
-            identity={flight.drone?.serialNumber || 'Chưa gán UAV'}
-            status={FLIGHT_STATUS_LABELS[flight.status] || flight.status}
-            stats={[
-              { label: 'Số UAV', value: flight.uavCount ?? 1 },
-              { label: 'Điểm 4D', value: `${points.length} điểm` },
-              { label: 'Trần bay max', value: ceiling },
-              { label: 'Thời lượng', value: durationLabel },
-            ]}
-            fields={[
-              { label: 'Cất cánh', value: flight.departureName || '' },
-              { label: 'Điểm đến', value: flight.destinationName || '' },
-              { label: 'Đơn vị', value: flight.operator?.companyName || flight.operator?.fullName || '' },
-              { label: 'Phi công', value: flight.crewMemberName || flight.operator?.fullName || '' },
-              { label: 'Chứng chỉ', value: flight.assignedCertificateCode || '' },
-              { label: 'Thời gian bay', value: `${formatTime(flight.startTime)} – ${formatTime(flight.endTime)}` },
-              { label: 'Người duyệt', value: flight.reviewedBy || flight.reviewedAt ? 'Quản lý không phận' : '' },
-              { label: 'Thời gian duyệt', value: flight.reviewedAt ? formatTime(flight.reviewedAt) : '' },
-              { label: 'Ghi chú duyệt', value: flight.reviewNote || '' },
-            ]}
-          />
+        <PageInspector
+          title={`${flight.departureName || 'Điểm đi'} → ${flight.destinationName || 'Điểm đến'}`}
+          identity={flight.drone?.serialNumber || 'Chưa gán UAV'}
+          status={FLIGHT_STATUS_LABELS[flight.status] || flight.status}
+          stats={[
+            { label: 'Số UAV', value: flight.uavCount ?? 1 },
+            { label: 'Điểm 4D', value: `${points.length} điểm` },
+            { label: 'Trần bay max', value: ceiling },
+            { label: 'Thời lượng', value: durationLabel },
+          ]}
+          fields={[
+            { label: 'Cất cánh', value: flight.departureName || '' },
+            { label: 'Điểm đến', value: flight.destinationName || '' },
+            { label: 'Đơn vị', value: flight.operator?.companyName || flight.operator?.fullName || '' },
+            { label: 'Phi công', value: flight.crewMemberName || flight.operator?.fullName || '' },
+            { label: 'Chứng chỉ', value: flight.assignedCertificateCode || '' },
+            { label: 'Thời gian bay', value: `${formatTime(flight.startTime)} – ${formatTime(flight.endTime)}` },
+            { label: 'Người duyệt', value: flight.reviewedBy || flight.reviewedAt ? 'Quản lý không phận' : '' },
+            { label: 'Thời gian duyệt', value: flight.reviewedAt ? formatTime(flight.reviewedAt) : '' },
+            { label: 'Ghi chú duyệt', value: flight.reviewNote || '' },
+          ]}
+        />
+      )
+    })()}
+    </div>
+
+    {/* Strategic 4D Check Dialog */}
+    <Dialog open={Boolean(strategicTarget)} onOpenChange={(open) => !open && setStrategicTarget(null)}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>
+            Kiểm tra xung đột 4D · {strategicTarget?.drone?.serialNumber || 'UAV'}
+          </DialogTitle>
+          <DialogDescription>
+            {strategicTarget?.departureName || 'Điểm đi'} → {strategicTarget?.destinationName || 'Điểm đến'}
+          </DialogDescription>
+        </DialogHeader>
+        {strategicTarget && (
           <Strategic4DCheckCard
-            flight={flight}
+            flight={strategicTarget}
             onApplied={async () => {
               await load()
               onDataChanged?.()
             }}
           />
-        </div>
-      )
-    })()}
-    </div>
+        )}
+      </DialogContent>
+    </Dialog>
     </div>
   )
 }

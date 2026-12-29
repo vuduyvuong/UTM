@@ -272,10 +272,13 @@ export interface DashboardSummary {
   activeSafetyConfigs?: number
   totalFlights?: number
   activeFlights?: number
+  approvedFlights?: number
   pendingFlights?: number
   totalLogs?: number
   totalDrones?: number
   pendingDrones?: number
+  activeUsers?: number
+  totalRoles?: number
 }
 
 export interface LogSummary {

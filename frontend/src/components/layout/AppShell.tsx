@@ -148,14 +148,14 @@ export function AppShell({
       },
       crew: {
         id: 'crew',
-        label: 'Nhân sự Crew',
+        label: 'Quản lý tổ bay',
         icon: UsersRound,
       },
       flights: {
         id: 'flights',
         label: isManager
-            ? 'Giám sát kế hoạch bay'
-            : 'Kế hoạch bay của tôi',
+          ? 'Giám sát kế hoạch bay'
+          : 'Kế hoạch bay của tôi',
         icon: Plane,
       },
       vertiports: {
@@ -220,7 +220,6 @@ export function AppShell({
         'flights',
         'monitoring',
         'recall',
-        'profile',
       ].map((id) => map[id as TabId])
     }
     if (isAdmin) {
@@ -231,22 +230,21 @@ export function AppShell({
         'recall',
         'logs',
         'integrations',
-        'profile',
       ].map((id) => map[id as TabId])
     }
     const opOrder: TabId[] = isBusinessOperator
-      ? ['drones', 'crew', 'vertiports', 'flights', 'geozones', 'safety', 'monitoring', 'recall', 'logs', 'profile']
-      : ['drones', 'vertiports', 'flights', 'geozones', 'safety', 'monitoring', 'recall', 'logs', 'profile']
+      ? ['drones', 'crew', 'vertiports', 'flights', 'geozones', 'safety', 'monitoring', 'recall']
+      : ['drones', 'vertiports', 'flights', 'geozones', 'safety', 'monitoring', 'recall']
     return opOrder.map((id) => map[id])
   }, [isAdmin, isManager, isStaff, isBusinessOperator])
 
   const pageMeta = React.useMemo(() => {
     const titles: Record<TabId, string> = {
       drones: isStaff ? 'Quản lý phương tiện' : 'Phương tiện',
-      crew: 'Nhân sự Crew',
+      crew: 'Quản lý tổ bay',
       flights: isManager
-          ? 'Giám sát & Hậu kiểm kế hoạch bay'
-          : 'Kế hoạch bay của tôi',
+        ? 'Giám sát & Hậu kiểm kế hoạch bay'
+        : 'Kế hoạch bay của tôi',
       vertiports: 'Sân đáp UAV (Vertiports)',
       geozones: 'Vùng cấm bay & Không phận',
       safety: 'Ngưỡng an toàn',
@@ -264,8 +262,8 @@ export function AppShell({
         : 'Khai báo hồ sơ UAV trước khi lập kế hoạch bay.',
       crew: 'Quản lý danh sách người điều khiển drone và chứng chỉ cơ bản của Doanh nghiệp.',
       flights: isManager
-          ? 'Theo dõi toàn bộ kế hoạch bay để hậu kiểm và xuất báo cáo.'
-          : 'Nộp quỹ đạo 4D và theo dõi trạng thái phê duyệt.',
+        ? 'Theo dõi toàn bộ kế hoạch bay để hậu kiểm và xuất báo cáo.'
+        : 'Nộp quỹ đạo 4D và theo dõi trạng thái phê duyệt.',
       vertiports: 'Đăng ký, thẩm định và quản lý bãi cất/hạ cánh UAV trên nóc tòa nhà hoặc mặt đất.',
       geozones: 'Tra cứu và quản lý vùng cấm bay (NFZ/Restricted) và hạn chế động (UVR/TFR).',
       safety: 'Cấu hình tham số tách biệt tối thiểu và ngưỡng tự động duyệt.',
@@ -486,7 +484,7 @@ export function AppShell({
               <p className="text-sm text-muted-foreground">{pageMeta.description}</p>
             </div>
 
-            <KpiBar summary={summary} isStaff={isStaff} onJump={onTabChange} />
+            <KpiBar summary={summary} isStaff={isStaff} role={me.role} onJump={onTabChange} />
 
             {children}
           </main>

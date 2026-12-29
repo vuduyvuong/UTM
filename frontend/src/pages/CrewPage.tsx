@@ -122,7 +122,7 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
       setTotalElements(res.totalElements)
     } catch (err) {
       toast.add({
-        title: 'Không tải được danh sách Crew',
+        title: 'Không tải được danh sách tổ bay',
         description: err instanceof Error ? err.message : undefined,
         type: 'error',
       })
@@ -169,12 +169,12 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
       if (form.certificateExpiry) payload.certificateExpiry = form.certificateExpiry
       await api(form.id ? `/crew/${form.id}` : '/crew', form.id ? 'PUT' : 'POST', payload)
       setFormOpen(false)
-      toast.add({ title: 'Đã lưu nhân sự Crew.', type: 'success' })
+      toast.add({ title: 'Đã lưu thành viên tổ bay.', type: 'success' })
       await load()
       onDataChanged?.()
     } catch (err) {
       toast.add({
-        title: 'Lưu nhân sự thất bại',
+        title: 'Lưu thành viên tổ bay thất bại',
         description: err instanceof Error ? err.message : undefined,
         type: 'error',
       })
@@ -217,16 +217,16 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
   const selectedCrew = rows.find((row) => row.id === selectedCrewId) ?? rows[0]
 
   return (
-    <div className={isBusinessOperator ? 'grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]' : ''}>
+    <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
     <Card>
       <CardHeader className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle className="text-base">Danh sách nhân sự điều khiển (Crew)</CardTitle>
+        <CardTitle className="text-base">Danh sách tổ bay</CardTitle>
         <div className="flex items-center gap-1.5">
           <IconAction label="Làm mới" variant="outline" onClick={() => void load()}>
             <RefreshCw />
           </IconAction>
           {isBusinessOperator && (
-            <IconAction label="Thêm nhân sự Crew" variant="default" onClick={openCreate}>
+            <IconAction label="Thêm thành viên tổ bay" variant="default" onClick={openCreate}>
               <Plus />
             </IconAction>
           )}
@@ -346,9 +346,9 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
                 <TableRow>
                   <TableCell colSpan={4}>
                     <EmptyState
-                      title="Chưa có nhân sự Crew phù hợp"
+                      title="Chưa có thành viên tổ bay phù hợp"
                       description="Thêm phi công điều khiển UAV hoặc thử điều chỉnh bộ lọc."
-                      actionLabel={isBusinessOperator ? 'Thêm nhân sự Crew' : undefined}
+                      actionLabel={isBusinessOperator ? 'Thêm thành viên tổ bay' : undefined}
                       onAction={isBusinessOperator ? openCreate : undefined}
                     />
                   </TableCell>
@@ -519,12 +519,12 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
                                 onClick={() =>
                                   setConfirmState({
                                     open: true,
-                                    title: 'Duyệt xóa nhân sự Crew',
+                                    title: 'Duyệt xóa thành viên tổ bay',
                                     description: `Xác nhận xóa mềm ${row.fullName}?`,
                                     destructive: true,
                                     action: async () => {
                                       await api(`/crew/${row.id}`, 'DELETE')
-                                      toast.add({ title: 'Đã xóa mềm nhân sự Crew.', type: 'success' })
+                                      toast.add({ title: 'Đã xóa mềm thành viên tổ bay.', type: 'success' })
                                       await load()
                                       onDataChanged?.()
                                     },
@@ -561,11 +561,11 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
                                 onClick={() =>
                                   setConfirmState({
                                     open: true,
-                                    title: 'Duyệt khôi phục Crew',
+                                    title: 'Duyệt khôi phục tổ bay',
                                     description: `Khôi phục nhân sự ${row.fullName}?`,
                                     action: async () => {
                                       await api(`/crew/${row.id}/restore`, 'PUT')
-                                      toast.add({ title: 'Đã khôi phục nhân sự Crew.', type: 'success' })
+                                      toast.add({ title: 'Đã khôi phục thành viên tổ bay.', type: 'success' })
                                       await load()
                                       onDataChanged?.()
                                     },
@@ -617,7 +617,7 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
           <form onSubmit={handleSave} className="flex flex-col gap-4">
             <DialogHeader>
               <DialogTitle>
-                {form.id ? 'Cập nhật nhân sự Crew' : 'Thêm nhân sự Crew'}
+                {form.id ? 'Cập nhật thành viên tổ bay' : 'Thêm thành viên tổ bay'}
               </DialogTitle>
               <DialogDescription>
                 Thông tin phi công điều khiển UAV trực thuộc doanh nghiệp.
@@ -746,10 +746,10 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
         onSubmit={promptState.onSubmit}
       />
     </Card>
-    {isBusinessOperator && selectedCrew && (
+    {selectedCrew && (
       <PageInspector
         title={selectedCrew.fullName}
-        identity={selectedCrew.identityNumber || selectedCrew.email || 'Nhân sự Crew'}
+        identity={selectedCrew.identityNumber || selectedCrew.email || 'Thành viên tổ bay'}
         status={
           CREW_VERIFY_LABELS[selectedCrew.verificationStatus || 'PENDING'] ||
           selectedCrew.verificationStatus ||
@@ -765,6 +765,7 @@ export function CrewPage({ me, onDataChanged }: CrewPageProps) {
           },
         ]}
         fields={[
+          ...(isStaff ? [{ label: 'Doanh nghiệp', value: selectedCrew.operatorName || '' }] : []),
           { label: 'Số CCCD', value: selectedCrew.identityNumber || '' },
           { label: 'Điện thoại', value: selectedCrew.phone || '' },
           { label: 'Email', value: selectedCrew.email || '' },

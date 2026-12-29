@@ -49,7 +49,7 @@ function AppContent() {
           dynamicZones,
           safetyConfigs,
           myFlights,
-          myActiveFlights,
+          myApprovedFlights,
           myPendingFlights,
           myLogs,
         ] = await Promise.all([
@@ -62,14 +62,14 @@ function AppContent() {
             () => null,
           ),
           api<PageResponse<unknown>>('/safety-configs?page=0&size=1&isActive=true').catch(() => null),
-          api<PageResponse<unknown>>(`/flights/owner/${me.id}?page=0&size=1&isActive=true`).catch(
+          api<PageResponse<unknown>>(`/flights/operator/${me.id}?page=0&size=1&isActive=true`).catch(
             () => null,
           ),
           api<PageResponse<unknown>>(
-            `/flights/owner/${me.id}?page=0&size=1&isActive=true&status=ACTIVE`,
+            `/flights/operator/${me.id}?page=0&size=1&isActive=true&status=APPROVED`,
           ).catch(() => null),
           api<PageResponse<unknown>>(
-            `/flights/owner/${me.id}?page=0&size=1&isActive=true&status=PENDING`,
+            `/flights/operator/${me.id}?page=0&size=1&isActive=true&status=PENDING`,
           ).catch(() => null),
           api<PageResponse<unknown>>('/logs/my?page=0&size=1&isActive=true').catch(() => null),
         ])
@@ -80,7 +80,7 @@ function AppContent() {
           dynamicGeozones: dynamicZones?.totalElements ?? 0,
           activeSafetyConfigs: safetyConfigs?.totalElements ?? 0,
           totalFlights: myFlights?.totalElements ?? 0,
-          activeFlights: myActiveFlights?.totalElements ?? 0,
+          approvedFlights: myApprovedFlights?.totalElements ?? 0,
           pendingFlights: myPendingFlights?.totalElements ?? 0,
           totalLogs: myLogs?.totalElements ?? 0,
         })
@@ -90,17 +90,26 @@ function AppContent() {
       return
     }
     try {
-      const [s, allDrones, pendingDrones] = await Promise.all([
+      const isAdmin = me.role === 'ADMIN'
+      const [s, allDrones, pendingDrones, allRoles] = await Promise.all([
         api<DashboardSummary>('/dashboard/summary'),
-        api<PageResponse<Drone>>('/drones?page=0&size=1&isActive=true').catch(() => null),
-        api<PageResponse<Drone>>(
-          '/drones?page=0&size=1&isActive=true&registrationStatus=PENDING',
-        ).catch(() => null),
+        !isAdmin
+          ? api<PageResponse<Drone>>('/drones?page=0&size=1&isActive=true').catch(() => null)
+          : Promise.resolve(null),
+        !isAdmin
+          ? api<PageResponse<Drone>>(
+              '/drones?page=0&size=1&isActive=true&registrationStatus=PENDING',
+            ).catch(() => null)
+          : Promise.resolve(null),
+        isAdmin
+          ? api<PageResponse<unknown>>('/roles?page=0&size=1&isActive=true').catch(() => null)
+          : Promise.resolve(null),
       ])
       setSummary({
         ...s,
         totalDrones: allDrones?.totalElements ?? s.totalDrones,
         pendingDrones: pendingDrones?.totalElements ?? s.pendingDrones,
+        totalRoles: allRoles?.totalElements ?? s.totalRoles,
       })
     } catch {
       // ignore

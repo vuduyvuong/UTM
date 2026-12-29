@@ -39,7 +39,7 @@ function inferTargetType(actionType: string): string {
   if (actionType.startsWith('DRONE_')) return 'Phương tiện UAV'
   if (actionType.startsWith('GEOZONE_')) return 'Không phận'
   if (actionType.startsWith('SAFETY_CONFIG_')) return 'Ngưỡng an toàn'
-  if (actionType.startsWith('CREW_')) return 'Nhân sự Crew'
+  if (actionType.startsWith('CREW_')) return 'Tổ bay'
   if (actionType.startsWith('USER_') || actionType.startsWith('PROFILE_')) return 'Người dùng'
   if (actionType.startsWith('ROLE_')) return 'Vai trò'
   if (actionType.startsWith('MONITORING_')) return 'Giám sát bay'

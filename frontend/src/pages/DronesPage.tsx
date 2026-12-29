@@ -3,8 +3,6 @@ import {
   AlertTriangle,
   Ban,
   Check,
-  Eye,
-  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -24,7 +22,6 @@ import {
   Card,
   CardContent,
   CardDescription,
-  CardFooter,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
@@ -36,15 +33,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
@@ -129,7 +117,6 @@ export function DronesPage({ me, onDataChanged }: DronesPageProps) {
   const [loading, setLoading] = React.useState(true)
 
   const [selectedId, setSelectedId] = React.useState<string | null>(null)
-  const [inspectorDismissed, setInspectorDismissed] = React.useState(false)
   const [mobileSheetOpen, setMobileSheetOpen] = React.useState(false)
 
   const [formOpen, setFormOpen] = React.useState(false)
@@ -197,16 +184,15 @@ export function DronesPage({ me, onDataChanged }: DronesPageProps) {
   }, [load])
 
   const selectedDrone = React.useMemo(() => {
-    if (inspectorDismissed || rows.length === 0) return null
+    if (rows.length === 0) return null
     if (selectedId) {
       return rows.find((r) => r.id === selectedId) ?? rows[0]
     }
     return rows[0]
-  }, [rows, selectedId, inspectorDismissed])
+  }, [rows, selectedId])
 
   function handleSelectRow(row: Drone, openMobile = false) {
     setSelectedId(row.id)
-    setInspectorDismissed(false)
     if (openMobile) {
       setMobileSheetOpen(true)
     }
@@ -517,215 +503,11 @@ export function DronesPage({ me, onDataChanged }: DronesPageProps) {
     )
   }
 
-  function renderInspectorActions(drone: Drone) {
-    const a = getRowActions(drone)
-    const hasAny =
-      a.canApproveUvin ||
-      a.canRejectUvin ||
-      a.canRevokeUvin ||
-      a.canApproveDelete ||
-      a.canRejectDelete ||
-      a.canApproveRestore ||
-      a.canRejectRestore ||
-      a.canEdit ||
-      a.canRequestDelete ||
-      a.canCancelDelete ||
-      a.canRequestRestore ||
-      a.canCancelRestore
-
-    if (!hasAny) return null
-
-    return (
-      <div className="flex flex-wrap gap-2">
-        {a.canApproveUvin && (
-          <Button size="sm" onClick={() => handleReview(drone, 'APPROVED')}>
-            <Check data-icon="inline-start" />
-            Duyệt & cấp UVIN
-          </Button>
-        )}
-        {a.canRejectUvin && (
-          <Button
-            size="sm"
-            variant="destructive"
-            onClick={() => handleReview(drone, 'REJECTED')}
-          >
-            <X data-icon="inline-start" />
-            Từ chối
-          </Button>
-        )}
-        {a.canRevokeUvin && (
-          <Button
-            size="sm"
-            variant="destructive"
-            onClick={() => handleReview(drone, 'REVOKED')}
-          >
-            <Ban data-icon="inline-start" />
-            Thu hồi UVIN
-          </Button>
-        )}
-        {a.canApproveDelete && (
-          <Button
-            size="sm"
-            variant="destructive"
-            onClick={() =>
-              confirmAction(
-                'Duyệt xóa UAV',
-                `Xác nhận xóa mềm UAV ${drone.serialNumber}?`,
-                'DELETE',
-                `/drones/${drone.id}`,
-                'Đã xóa mềm phương tiện.',
-                true,
-              )
-            }
-          >
-            <Check data-icon="inline-start" />
-            Duyệt xóa
-          </Button>
-        )}
-        {a.canRejectDelete && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              confirmAction(
-                'Từ chối yêu cầu xóa',
-                `Từ chối yêu cầu xóa UAV ${drone.serialNumber}?`,
-                'PUT',
-                `/drones/${drone.id}/reject-delete`,
-                'Đã từ chối yêu cầu xóa.',
-              )
-            }
-          >
-            <X data-icon="inline-start" />
-            Từ chối xóa
-          </Button>
-        )}
-        {a.canApproveRestore && (
-          <Button
-            size="sm"
-            onClick={() =>
-              confirmAction(
-                'Duyệt khôi phục UAV',
-                `Khôi phục UAV ${drone.serialNumber}?`,
-                'PUT',
-                `/drones/${drone.id}/restore`,
-                'Đã khôi phục phương tiện.',
-              )
-            }
-          >
-            <Check data-icon="inline-start" />
-            Duyệt khôi phục
-          </Button>
-        )}
-        {a.canRejectRestore && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              confirmAction(
-                'Từ chối khôi phục',
-                `Từ chối yêu cầu khôi phục UAV ${drone.serialNumber}?`,
-                'PUT',
-                `/drones/${drone.id}/reject-restore`,
-                'Đã từ chối yêu cầu khôi phục.',
-              )
-            }
-          >
-            <X data-icon="inline-start" />
-            Từ chối khôi phục
-          </Button>
-        )}
-        {a.canEdit && (
-          <Button size="sm" variant="outline" onClick={() => openEdit(drone)}>
-            <Pencil data-icon="inline-start" />
-            Chỉnh sửa
-          </Button>
-        )}
-        {a.canRequestDelete && (
-          <Button
-            size="sm"
-            variant="destructive"
-            onClick={() =>
-              promptReason(
-                `Yêu cầu xóa UAV ${drone.serialNumber}`,
-                `/drones/${drone.id}/request-delete`,
-                'Đã gửi yêu cầu xóa tới Admin.',
-                true,
-              )
-            }
-          >
-            <Trash2 data-icon="inline-start" />
-            Yêu cầu xóa
-          </Button>
-        )}
-        {a.canCancelDelete && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              confirmAction(
-                'Hủy yêu cầu xóa',
-                `Hủy yêu cầu xóa UAV ${drone.serialNumber}?`,
-                'DELETE',
-                `/drones/${drone.id}/request-delete`,
-                'Đã hủy yêu cầu xóa.',
-              )
-            }
-          >
-            <X data-icon="inline-start" />
-            Hủy yêu cầu xóa
-          </Button>
-        )}
-        {a.canRequestRestore && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              promptReason(
-                `Yêu cầu khôi phục UAV ${drone.serialNumber}`,
-                `/drones/${drone.id}/request-restore`,
-                'Đã gửi yêu cầu khôi phục tới Admin.',
-              )
-            }
-          >
-            <RotateCcw data-icon="inline-start" />
-            Yêu cầu khôi phục
-          </Button>
-        )}
-        {a.canCancelRestore && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              confirmAction(
-                'Hủy yêu cầu khôi phục',
-                `Hủy yêu cầu khôi phục UAV ${drone.serialNumber}?`,
-                'DELETE',
-                `/drones/${drone.id}/request-restore`,
-                'Đã hủy yêu cầu khôi phục.',
-              )
-            }
-          >
-            <X data-icon="inline-start" />
-            Hủy yêu cầu khôi phục
-          </Button>
-        )}
-      </div>
-    )
-  }
-
   const hasActiveFilters =
     regFilter !== 'ALL' || isActive !== 'true' || sort !== 'created_at,desc' || size !== '10' || searchTerm !== ''
 
-  const showDesktopInspector = selectedDrone !== null && !inspectorDismissed
-
   return (
-    <div
-      className={cn(
-        'grid min-w-0 grid-cols-1 items-stretch gap-4',
-        showDesktopInspector && 'xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px]',
-      )}
-    >
+    <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px]">
       {/* Left Master Table Card */}
       <Card className="flex h-full min-w-0 flex-col">
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -905,19 +687,7 @@ export function DronesPage({ me, onDataChanged }: DronesPageProps) {
                 ) : (
                   rows.map((row) => {
                     const a = getRowActions(row)
-                    const isSelected = selectedDrone?.id === row.id && !inspectorDismissed
-                    const hasDropdownActions =
-                      a.canApproveUvin ||
-                      a.canRejectUvin ||
-                      a.canRevokeUvin ||
-                      a.canApproveDelete ||
-                      a.canRejectDelete ||
-                      a.canApproveRestore ||
-                      a.canRejectRestore ||
-                      a.canRequestDelete ||
-                      a.canCancelDelete ||
-                      a.canRequestRestore ||
-                      a.canCancelRestore
+                    const isSelected = selectedDrone?.id === row.id
 
                     return (
                       <TableRow
@@ -964,195 +734,160 @@ export function DronesPage({ me, onDataChanged }: DronesPageProps) {
                         </TableCell>
                         <TableCell onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center justify-end gap-1">
-                            <IconAction
-                              label="Xem chi tiết"
-                              onClick={() => {
-                                const isNarrow = window.innerWidth < 1280
-                                handleSelectRow(row, isNarrow)
-                              }}
-                            >
-                              <Eye />
-                            </IconAction>
                             {a.canEdit && (
                               <IconAction label="Chỉnh sửa" onClick={() => openEdit(row)}>
                                 <Pencil />
                               </IconAction>
                             )}
-                            {hasDropdownActions && (
-                              <DropdownMenu>
-                                <DropdownMenuTrigger
-                                  render={
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="icon-sm"
-                                      aria-label="Thao tác khác"
-                                    />
-                                  }
-                                >
-                                  <MoreHorizontal />
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end">
-                                  <DropdownMenuLabel>Nghiệp vụ UAV</DropdownMenuLabel>
-                                  <DropdownMenuSeparator />
-                                  <DropdownMenuGroup>
-                                    {a.canApproveUvin && (
-                                      <DropdownMenuItem
-                                        onClick={() => handleReview(row, 'APPROVED')}
-                                      >
-                                        <Check />
-                                        Duyệt & cấp UVIN
-                                      </DropdownMenuItem>
-                                    )}
-                                    {a.canRejectUvin && (
-                                      <DropdownMenuItem
-                                        variant="destructive"
-                                        onClick={() => handleReview(row, 'REJECTED')}
-                                      >
-                                        <X />
-                                        Từ chối định danh
-                                      </DropdownMenuItem>
-                                    )}
-                                    {a.canRevokeUvin && (
-                                      <DropdownMenuItem
-                                        variant="destructive"
-                                        onClick={() => handleReview(row, 'REVOKED')}
-                                      >
-                                        <Ban />
-                                        Thu hồi mã UVIN
-                                      </DropdownMenuItem>
-                                    )}
-                                    {a.canApproveDelete && (
-                                      <DropdownMenuItem
-                                        variant="destructive"
-                                        onClick={() =>
-                                          confirmAction(
-                                            'Duyệt xóa UAV',
-                                            `Xác nhận xóa mềm UAV ${row.serialNumber}?`,
-                                            'DELETE',
-                                            `/drones/${row.id}`,
-                                            'Đã xóa mềm phương tiện.',
-                                            true,
-                                          )
-                                        }
-                                      >
-                                        <Check />
-                                        Duyệt xóa
-                                      </DropdownMenuItem>
-                                    )}
-                                    {a.canRejectDelete && (
-                                      <DropdownMenuItem
-                                        onClick={() =>
-                                          confirmAction(
-                                            'Từ chối yêu cầu xóa',
-                                            `Từ chối yêu cầu xóa UAV ${row.serialNumber}?`,
-                                            'PUT',
-                                            `/drones/${row.id}/reject-delete`,
-                                            'Đã từ chối yêu cầu xóa.',
-                                          )
-                                        }
-                                      >
-                                        <X />
-                                        Từ chối xóa
-                                      </DropdownMenuItem>
-                                    )}
-                                    {a.canApproveRestore && (
-                                      <DropdownMenuItem
-                                        onClick={() =>
-                                          confirmAction(
-                                            'Duyệt khôi phục UAV',
-                                            `Khôi phục UAV ${row.serialNumber}?`,
-                                            'PUT',
-                                            `/drones/${row.id}/restore`,
-                                            'Đã khôi phục phương tiện.',
-                                          )
-                                        }
-                                      >
-                                        <Check />
-                                        Duyệt khôi phục
-                                      </DropdownMenuItem>
-                                    )}
-                                    {a.canRejectRestore && (
-                                      <DropdownMenuItem
-                                        onClick={() =>
-                                          confirmAction(
-                                            'Từ chối khôi phục',
-                                            `Từ chối yêu cầu khôi phục UAV ${row.serialNumber}?`,
-                                            'PUT',
-                                            `/drones/${row.id}/reject-restore`,
-                                            'Đã từ chối yêu cầu khôi phục.',
-                                          )
-                                        }
-                                      >
-                                        <X />
-                                        Từ chối khôi phục
-                                      </DropdownMenuItem>
-                                    )}
-                                    {a.canRequestDelete && (
-                                      <DropdownMenuItem
-                                        variant="destructive"
-                                        onClick={() =>
-                                          promptReason(
-                                            `Yêu cầu xóa UAV ${row.serialNumber}`,
-                                            `/drones/${row.id}/request-delete`,
-                                            'Đã gửi yêu cầu xóa tới Admin.',
-                                            true,
-                                          )
-                                        }
-                                      >
-                                        <Trash2 />
-                                        Yêu cầu xóa
-                                      </DropdownMenuItem>
-                                    )}
-                                    {a.canCancelDelete && (
-                                      <DropdownMenuItem
-                                        onClick={() =>
-                                          confirmAction(
-                                            'Hủy yêu cầu xóa',
-                                            `Hủy yêu cầu xóa UAV ${row.serialNumber}?`,
-                                            'DELETE',
-                                            `/drones/${row.id}/request-delete`,
-                                            'Đã hủy yêu cầu xóa.',
-                                          )
-                                        }
-                                      >
-                                        <X />
-                                        Hủy yêu cầu xóa
-                                      </DropdownMenuItem>
-                                    )}
-                                    {a.canRequestRestore && (
-                                      <DropdownMenuItem
-                                        onClick={() =>
-                                          promptReason(
-                                            `Yêu cầu khôi phục UAV ${row.serialNumber}`,
-                                            `/drones/${row.id}/request-restore`,
-                                            'Đã gửi yêu cầu khôi phục tới Admin.',
-                                          )
-                                        }
-                                      >
-                                        <RotateCcw />
-                                        Yêu cầu khôi phục
-                                      </DropdownMenuItem>
-                                    )}
-                                    {a.canCancelRestore && (
-                                      <DropdownMenuItem
-                                        onClick={() =>
-                                          confirmAction(
-                                            'Hủy yêu cầu khôi phục',
-                                            `Hủy yêu cầu khôi phục UAV ${row.serialNumber}?`,
-                                            'DELETE',
-                                            `/drones/${row.id}/request-restore`,
-                                            'Đã hủy yêu cầu khôi phục.',
-                                          )
-                                        }
-                                      >
-                                        <X />
-                                        Hủy yêu cầu khôi phục
-                                      </DropdownMenuItem>
-                                    )}
-                                  </DropdownMenuGroup>
-                                </DropdownMenuContent>
-                              </DropdownMenu>
+                            {a.canRequestDelete && (
+                              <IconAction
+                                label="Yêu cầu xóa"
+                                onClick={() =>
+                                  promptReason(
+                                    `Yêu cầu xóa UAV ${row.serialNumber}`,
+                                    `/drones/${row.id}/request-delete`,
+                                    'Đã gửi yêu cầu xóa tới Admin.',
+                                    true,
+                                  )
+                                }
+                              >
+                                <Trash2 />
+                              </IconAction>
+                            )}
+                            {a.canCancelDelete && (
+                              <IconAction
+                                label="Hủy yêu cầu xóa"
+                                onClick={() =>
+                                  confirmAction(
+                                    'Hủy yêu cầu xóa',
+                                    `Hủy yêu cầu xóa UAV ${row.serialNumber}?`,
+                                    'DELETE',
+                                    `/drones/${row.id}/request-delete`,
+                                    'Đã hủy yêu cầu xóa.',
+                                  )
+                                }
+                              >
+                                <X />
+                              </IconAction>
+                            )}
+                            {a.canRequestRestore && (
+                              <IconAction
+                                label="Yêu cầu khôi phục"
+                                onClick={() =>
+                                  promptReason(
+                                    `Yêu cầu khôi phục UAV ${row.serialNumber}`,
+                                    `/drones/${row.id}/request-restore`,
+                                    'Đã gửi yêu cầu khôi phục tới Admin.',
+                                  )
+                                }
+                              >
+                                <RotateCcw />
+                              </IconAction>
+                            )}
+                            {a.canCancelRestore && (
+                              <IconAction
+                                label="Hủy yêu cầu khôi phục"
+                                onClick={() =>
+                                  confirmAction(
+                                    'Hủy yêu cầu khôi phục',
+                                    `Hủy yêu cầu khôi phục UAV ${row.serialNumber}?`,
+                                    'DELETE',
+                                    `/drones/${row.id}/request-restore`,
+                                    'Đã hủy yêu cầu khôi phục.',
+                                  )
+                                }
+                              >
+                                <X />
+                              </IconAction>
+                            )}
+                            {a.canApproveUvin && (
+                              <IconAction
+                                label="Duyệt & cấp UVIN"
+                                onClick={() => handleReview(row, 'APPROVED')}
+                              >
+                                <Check />
+                              </IconAction>
+                            )}
+                            {a.canRejectUvin && (
+                              <IconAction
+                                label="Từ chối định danh"
+                                onClick={() => handleReview(row, 'REJECTED')}
+                              >
+                                <X />
+                              </IconAction>
+                            )}
+                            {a.canRevokeUvin && (
+                              <IconAction
+                                label="Thu hồi mã UVIN"
+                                onClick={() => handleReview(row, 'REVOKED')}
+                              >
+                                <Ban />
+                              </IconAction>
+                            )}
+                            {a.canApproveDelete && (
+                              <IconAction
+                                label="Duyệt xóa"
+                                onClick={() =>
+                                  confirmAction(
+                                    'Duyệt xóa UAV',
+                                    `Xác nhận xóa mềm UAV ${row.serialNumber}?`,
+                                    'DELETE',
+                                    `/drones/${row.id}`,
+                                    'Đã xóa mềm phương tiện.',
+                                    true,
+                                  )
+                                }
+                              >
+                                <Check />
+                              </IconAction>
+                            )}
+                            {a.canRejectDelete && (
+                              <IconAction
+                                label="Từ chối xóa"
+                                onClick={() =>
+                                  confirmAction(
+                                    'Từ chối yêu cầu xóa',
+                                    `Từ chối yêu cầu xóa UAV ${row.serialNumber}?`,
+                                    'PUT',
+                                    `/drones/${row.id}/reject-delete`,
+                                    'Đã từ chối yêu cầu xóa.',
+                                  )
+                                }
+                              >
+                                <X />
+                              </IconAction>
+                            )}
+                            {a.canApproveRestore && (
+                              <IconAction
+                                label="Duyệt khôi phục"
+                                onClick={() =>
+                                  confirmAction(
+                                    'Duyệt khôi phục UAV',
+                                    `Khôi phục UAV ${row.serialNumber}?`,
+                                    'PUT',
+                                    `/drones/${row.id}/restore`,
+                                    'Đã khôi phục phương tiện.',
+                                  )
+                                }
+                              >
+                                <Check />
+                              </IconAction>
+                            )}
+                            {a.canRejectRestore && (
+                              <IconAction
+                                label="Từ chối khôi phục"
+                                onClick={() =>
+                                  confirmAction(
+                                    'Từ chối khôi phục',
+                                    `Từ chối yêu cầu khôi phục UAV ${row.serialNumber}?`,
+                                    'PUT',
+                                    `/drones/${row.id}/reject-restore`,
+                                    'Đã từ chối yêu cầu khôi phục.',
+                                  )
+                                }
+                              >
+                                <X />
+                              </IconAction>
                             )}
                           </div>
                         </TableCell>
@@ -1174,43 +909,29 @@ export function DronesPage({ me, onDataChanged }: DronesPageProps) {
       </Card>
 
       {/* Desktop Right Inspector Panel */}
-      {showDesktopInspector && selectedDrone && (
-        <Card className="hidden h-full xl:flex xl:flex-col">
-          <CardHeader className="flex flex-row items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <span className="text-sm font-medium text-muted-foreground">
-                Chi tiết phương tiện
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <CardTitle className="truncate text-xl">{selectedDrone.serialNumber}</CardTitle>
-                <StatusBadge
-                  status={selectedDrone.registrationStatus || 'PENDING'}
-                  label={
-                    DRONE_REG_LABELS[selectedDrone.registrationStatus || 'PENDING'] ||
-                    selectedDrone.registrationStatus ||
-                    'PENDING'
-                  }
-                />
-              </div>
-              <span className="font-mono text-sm text-muted-foreground">
-                {selectedDrone.uvin || 'Chưa cấp mã UVIN'}
-              </span>
+      {selectedDrone && (
+        <Card className="hidden h-fit xl:sticky xl:top-4 xl:flex xl:flex-col">
+          <CardHeader className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Chi tiết phương tiện
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle className="truncate text-xl">{selectedDrone.serialNumber}</CardTitle>
+              <StatusBadge
+                status={selectedDrone.registrationStatus || 'PENDING'}
+                label={
+                  DRONE_REG_LABELS[selectedDrone.registrationStatus || 'PENDING'] ||
+                  selectedDrone.registrationStatus ||
+                  'PENDING'
+                }
+              />
             </div>
-            <IconAction
-              label="Đóng chi tiết"
-              onClick={() => setInspectorDismissed(true)}
-            >
-              <X />
-            </IconAction>
+            <span className="font-mono text-sm text-muted-foreground">
+              {selectedDrone.uvin || 'Chưa cấp mã UVIN'}
+            </span>
           </CardHeader>
 
           <CardContent className="flex-1">{renderInspectorBody(selectedDrone)}</CardContent>
-
-          {renderInspectorActions(selectedDrone) && (
-            <CardFooter className="border-t pt-4">
-              {renderInspectorActions(selectedDrone)}
-            </CardFooter>
-          )}
         </Card>
       )}
 
@@ -1234,12 +955,6 @@ export function DronesPage({ me, onDataChanged }: DronesPageProps) {
                 </div>
               </SheetHeader>
               {renderInspectorBody(selectedDrone)}
-              {renderInspectorActions(selectedDrone) && (
-                <>
-                  <Separator />
-                  {renderInspectorActions(selectedDrone)}
-                </>
-              )}
             </div>
           )}
         </SheetContent>
