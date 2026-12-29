@@ -168,6 +168,7 @@ let opsDataSource: LiveWebSocketDataSource | null = null;
 let livenessTimer: number | null = null;
 let livePlansTimer: number | null = null;
 let livenessTickCount = 0;
+const landedDispatchedFlights = new Set<string>();
 
 function doesPlanMatchUav(plan: FlightPlan, uavId: string, callsign?: string): boolean {
   return (
@@ -1016,6 +1017,15 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
           currentLegLabel: string;
         };
         const flightId = String(payload.flightId || 'UNLINKED');
+        const flightState = String(payload.flightState || '');
+        const dispatchKey = `${flightId}:${uav.uav_id}`;
+        if (flightState !== 'LANDED') {
+          landedDispatchedFlights.delete(dispatchKey);
+        } else if (landedDispatchedFlights.has(dispatchKey)) {
+          return;
+        } else {
+          landedDispatchedFlights.add(dispatchKey);
+        }
 
         void postToVuong(targetUrl, payload).then((res) => {
           const log: VuongOutboundLog = {
@@ -1052,6 +1062,7 @@ export const useMonitoringStore = create<MonitoringStoreState>((set, get) => ({
 
   cleanup: () => {
     livenessTickCount = 0;
+    landedDispatchedFlights.clear();
     opsDataSource?.stop();
     opsDataSource = null;
     if (livePlansTimer !== null) {

@@ -121,6 +121,12 @@ export function buildVuongProgressPayload(
       }
     : null;
 
+  const isLanded =
+    uav.status === 'COMPLETED' ||
+    (uav.status === 'IDLE' &&
+      (uav.flight_mode?.toUpperCase().includes('LAND') || progress.progressPercent >= 95));
+  const flightState = isLanded ? 'LANDED' : uav.status;
+
   return {
     schemaVersion: '1.0',
     eventType: 'monitoring.progress',
@@ -128,6 +134,7 @@ export function buildVuongProgressPayload(
     flightId,
     droneId: uav.uav_id,
     callsign: uav.callsign || uav.uav_id,
+    flightState,
     ...(plan?.uvin ? { uvin: plan.uvin } : {}),
     ...(plan?.crew_member_name ? { crewMemberName: plan.crew_member_name } : {}),
     currentPosition: {

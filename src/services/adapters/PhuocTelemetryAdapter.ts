@@ -45,7 +45,9 @@ export interface PhuocRawUavTelemetry {
     armed?: boolean;
     flight_mode?: string;
     landed_state?: string;
+    mission_completed?: boolean;
   };
+  mission_completed?: boolean;
   position?: {
     latitude?: number;
     longitude?: number;
@@ -610,9 +612,13 @@ export class PhuocTelemetryAdapter {
     let inferredStatus: UAVTelemetryMessage['status'] = 'UNKNOWN';
     const upperMode = flightMode ? flightMode.toUpperCase() : '';
     const landedState = p.status?.landed_state ? p.status.landed_state.toUpperCase() : '';
+    const missionCompleted = Boolean(p.mission_completed ?? p.status?.mission_completed);
     const inAirFlag = p.in_air ?? p.is_in_air ?? (landedState ? landedState === 'IN_AIR' : undefined);
 
-    if (landedState === 'ON_GROUND' || inAirFlag === false) {
+    if (missionCompleted && (landedState === 'ON_GROUND' || inAirFlag === false)) {
+      inferredStatus = 'COMPLETED';
+      inferred.push("status (suy ra 'COMPLETED' do mission_completed=true và đã hạ cánh ON_GROUND)");
+    } else if (landedState === 'ON_GROUND' || inAirFlag === false) {
       inferredStatus = 'IDLE';
       inferred.push("status (suy ra 'IDLE' do đang ở mặt đất ON_GROUND)");
     } else if (landedState === 'TAKING_OFF' || upperMode.includes('TAKEOFF')) {
