@@ -14,7 +14,6 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.utm.common.enums.FlightStatus;
 import vn.utm.model.FlightPlan;
 import vn.utm.model.MonitoringDecision;
-import vn.utm.model.SystemLog;
 import vn.utm.model.UserAccount;
 import vn.utm.repository.FlightPlanRepository;
 import vn.utm.repository.MonitoringDecisionRepository;

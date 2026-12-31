@@ -2,16 +2,8 @@ package vn.utm.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.Parameters;
-import io.swagger.v3.oas.annotations.enums.ParameterIn;
-import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.servlet.http.HttpSession;
-import jakarta.validation.Valid;
-import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
-import vn.utm.dto.request.*;
-import vn.utm.dto.response.*;
-import vn.utm.model.*;
 import vn.utm.service.*;
 import java.util.*;
 

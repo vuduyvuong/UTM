@@ -11,7 +11,6 @@ import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import vn.utm.dto.request.*;
 import vn.utm.dto.response.*;
-import vn.utm.model.*;
 import vn.utm.service.*;
 import java.util.*;
 
