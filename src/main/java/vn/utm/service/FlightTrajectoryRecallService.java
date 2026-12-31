@@ -115,7 +115,7 @@ public class FlightTrajectoryRecallService {
             int nextIndex = snapshots.findTopByFlightIdOrderByWindowIndexDesc(id)
                     .map(s -> s.getWindowIndex() + 1)
                     .orElse(1);
-            return new RecallBuffer(id, flight.getDrone().getId(), nextIndex,
+            return new RecallBuffer(id, nextIndex,
                     parsePlannedPath(flight.getTrajectoryJson()));
         });
 
@@ -581,7 +581,6 @@ public class FlightTrajectoryRecallService {
 
     private static final class RecallBuffer {
         final UUID flightId;
-        final UUID droneId;
         final List<double[]> plannedPath;
         final List<TelemetryPoint> rawPoints = new ArrayList<>();
         int nextWindowIndex;
@@ -590,9 +589,8 @@ public class FlightTrajectoryRecallService {
         TelemetryPoint lastReferencePoint;
         boolean hasAnyRecordedInFlight;
 
-        RecallBuffer(UUID flightId, UUID droneId, int nextWindowIndex, List<double[]> plannedPath) {
+        RecallBuffer(UUID flightId, int nextWindowIndex, List<double[]> plannedPath) {
             this.flightId = flightId;
-            this.droneId = droneId;
             this.nextWindowIndex = nextWindowIndex;
             this.plannedPath = plannedPath;
         }

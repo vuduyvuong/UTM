@@ -54,7 +54,6 @@ class FlightTrajectoryRecallTests {
     @Autowired private DroneRepository drones;
     @Autowired private FlightPlanRepository flights;
     @Autowired private FlightTrajectorySnapshotRepository snapshots;
-    @Autowired private AuthService auth;
     @Autowired private FlightTrajectoryRecallService recallService;
 
     @Test

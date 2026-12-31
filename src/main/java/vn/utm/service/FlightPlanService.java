@@ -9,7 +9,6 @@ import vn.utm.common.enums.RegistrationStatus;
 import vn.utm.common.enums.VerificationStatus;
 import vn.utm.dto.request.*;
 import vn.utm.integration.FlightIntegrationService;
-import vn.utm.integration.Khoi4SyncService;
 import vn.utm.model.*;
 import vn.utm.repository.*;
 import java.time.*;

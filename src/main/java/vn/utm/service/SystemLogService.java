@@ -1,19 +1,9 @@
 package vn.utm.service;
 
-import com.fasterxml.jackson.databind.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import vn.utm.common.enums.AccountType;
-import vn.utm.common.enums.FlightStatus;
-import vn.utm.common.enums.RegistrationStatus;
-import vn.utm.common.enums.VerificationStatus;
-import vn.utm.dto.request.*;
-import vn.utm.integration.FlightIntegrationService;
-import vn.utm.integration.Khoi4SyncService;
 import vn.utm.model.*;
 import vn.utm.repository.*;
-import java.time.*;
-import java.time.format.DateTimeParseException;
 import java.util.*;
 
 @Service
