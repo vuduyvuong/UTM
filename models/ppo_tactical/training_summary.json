@@ -1,0 +1,86 @@
+{
+  "generated_at_utc": "2026-12-31T20:59:20.699335+00:00",
+  "algorithm": "PPO (Stable-Baselines3) + 7-Constraint SafetyShield",
+  "action_mode": "continuous",
+  "use_safety_shield": true,
+  "total_steps_trained": 49152,
+  "elapsed_seconds": 320.9,
+  "seed": 42,
+  "net_arch": [
+    128,
+    128
+  ],
+  "best_model_path": "models\\ppo_tactical\\ppo_tactical_best.zip",
+  "final_model_path": "models\\ppo_tactical\\ppo_tactical_final.zip",
+  "stage_evaluations": [
+    {
+      "difficulty": "easy",
+      "episodes": 12,
+      "mean_reward": -23.276,
+      "std_reward": 85.403,
+      "safe_episode_rate_pct": 91.7,
+      "goal_reached_rate_pct": 0.0,
+      "avg_shield_overrides": 0.0,
+      "total_los_steps": 0,
+      "total_nfz_steps": 14
+    },
+    {
+      "difficulty": "medium",
+      "episodes": 12,
+      "mean_reward": -0.327,
+      "std_reward": 20.519,
+      "safe_episode_rate_pct": 100.0,
+      "goal_reached_rate_pct": 0.0,
+      "avg_shield_overrides": 0.0,
+      "total_los_steps": 0,
+      "total_nfz_steps": 0
+    },
+    {
+      "difficulty": "hard",
+      "episodes": 12,
+      "mean_reward": -67.808,
+      "std_reward": 125.988,
+      "safe_episode_rate_pct": 66.7,
+      "goal_reached_rate_pct": 0.0,
+      "avg_shield_overrides": 0.0,
+      "total_los_steps": 5,
+      "total_nfz_steps": 34
+    }
+  ],
+  "final_cross_stage_eval": {
+    "easy": {
+      "difficulty": "easy",
+      "episodes": 15,
+      "mean_reward": -3.089,
+      "std_reward": 13.014,
+      "safe_episode_rate_pct": 100.0,
+      "goal_reached_rate_pct": 0.0,
+      "avg_shield_overrides": 0.0,
+      "total_los_steps": 0,
+      "total_nfz_steps": 0
+    },
+    "medium": {
+      "difficulty": "medium",
+      "episodes": 15,
+      "mean_reward": -10.923,
+      "std_reward": 38.332,
+      "safe_episode_rate_pct": 86.7,
+      "goal_reached_rate_pct": 0.0,
+      "avg_shield_overrides": 0.0,
+      "total_los_steps": 4,
+      "total_nfz_steps": 6
+    },
+    "hard": {
+      "difficulty": "hard",
+      "episodes": 15,
+      "mean_reward": -44.865,
+      "std_reward": 71.558,
+      "safe_episode_rate_pct": 80.0,
+      "goal_reached_rate_pct": 0.0,
+      "avg_shield_overrides": 0.0,
+      "total_los_steps": 0,
+      "total_nfz_steps": 25
+    }
+  },
+  "episodes_logged": 574
+}

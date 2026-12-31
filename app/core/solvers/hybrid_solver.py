@@ -8,6 +8,8 @@ audits every option through the independent SafetyShield, and returns ranked opt
 Phase 2 RL policies (e.g., PPO / MAPPO trained in Gymnasium) plug directly into SOLVER_REGISTRY.
 """
 
+import os
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from app.core.safety_shield import SafetyShield
@@ -116,5 +118,35 @@ SOLVER_REGISTRY: Dict[str, ITacticalSolver] = {
 }
 
 
+def _try_load_rl_solver(name: str) -> Optional[ITacticalSolver]:
+    """Lazily loads a trained Stable-Baselines3 PPO model when requested via `rl_ppo` / `rl_ppo_pure`."""
+    default_model = Path(__file__).resolve().parents[3] / "models" / "ppo_tactical" / "ppo_tactical_best.zip"
+    model_path = Path(os.getenv("TACTICAL_RL_MODEL_PATH", str(default_model)))
+    if not model_path.exists():
+        return None
+    try:
+        from stable_baselines3 import PPO  # type: ignore[import-not-found]
+        from app.core.solvers.rl_policy_solver import RLPolicySolver
+
+        policy = PPO.load(str(model_path), device="cpu")
+        action_mode = os.getenv("TACTICAL_RL_ACTION_MODE", "continuous")
+        solver = RLPolicySolver(
+            policy=policy,
+            name=name,
+            action_mode=action_mode,
+            include_deterministic_fallback=(name != "rl_ppo_pure"),
+        )
+        SOLVER_REGISTRY[name] = solver
+        return solver
+    except Exception:
+        return None
+
+
 def get_solver(name: str) -> ITacticalSolver:
-    return SOLVER_REGISTRY.get(name, SOLVER_REGISTRY["hybrid"])
+    if name in SOLVER_REGISTRY:
+        return SOLVER_REGISTRY[name]
+    if name in ("rl_ppo", "rl_ppo_pure"):
+        loaded = _try_load_rl_solver(name)
+        if loaded is not None:
+            return loaded
+    return SOLVER_REGISTRY["hybrid"]

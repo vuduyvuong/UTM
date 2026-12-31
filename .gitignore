@@ -2,9 +2,16 @@ __pycache__/
 *.py[cod]
 *$py.class
 .venv/
+.venv-rl/
+.pip-cache/
+.tmp/
 venv/
 .pytest_cache/
 .env
 .env.local
 benchmark_results/
+models/**/ppo_tactical_easy.zip
+models/**/ppo_tactical_medium.zip
+models/**/ppo_tactical_hard.zip
+models/**/ppo_tactical_final.zip
 *.log
