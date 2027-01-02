@@ -579,7 +579,7 @@ export interface Khoi1Vertiport {
 }
 
 /**
- * Default 6 rooftop Vertiports aligned 1:1 with Khối 1 InitialData.java & Khối 2 Gazebo
+ * Default 7 rooftop Vertiports aligned 1:1 with Khối 1 InitialData.java & Khối 2 Gazebo
  * `danang_city_uav_world.sdf` (used in DEMO mode before live sync from :8080/api/vertiports/approved).
  */
 export const DEFAULT_DANANG_VERTIPORTS: Khoi1Vertiport[] = [
@@ -632,6 +632,23 @@ export const DEFAULT_DANANG_VERTIPORTS: Khoi1Vertiport[] = [
     capacity: 2,
     address: 'Khu trung tâm Đà Nẵng',
     description: 'Bãi đáp nóc tòa nhà cụm trung tâm.',
+    approvalStatus: 'APPROVED',
+  },
+  {
+    id: 'seed-vp-c4',
+    code: 'VP-DN-C4',
+    name: 'Vertiport Nóc Tòa Trung Tâm 4',
+    padType: 'ROOFTOP_MULTIROTOR',
+    latitude: 16.054148,
+    longitude: 108.232472,
+    elevationM: 19.5,
+    widthM: 15.5,
+    lengthM: 12.0,
+    yawDeg: 5.0,
+    maxUavWeightKg: 25,
+    capacity: 2,
+    address: 'Khu trung tâm Đà Nẵng',
+    description: 'Bãi đáp nóc tòa nhà trung tâm 4 (19.5m) đồng bộ Gazebo.',
     approvalStatus: 'APPROVED',
   },
   {
@@ -736,8 +753,8 @@ export function normalizeKhoi1Vertiport(raw: Record<string, unknown>): Khoi1Vert
 }
 
 export async function fetchKhoi1Vertiports(vuongOutboundUrl?: string): Promise<Khoi1Vertiport[]> {
-  // Primary: direct call to Khối 1 (works immediately once Khối 1 adds @CrossOrigin on VertiportController)
-  // Fallback: CORS-safe read-only proxy on Khối 4 Backend (:8000/api/integration/vertiports)
+  // Primary: direct CORS-enabled call to Khối 1 (:8080/api/vertiports/approved)
+  // Fallback: read-only proxy on Khối 4 Backend (:8000/api/integration/vertiports)
   const k1Origin = (() => {
     if (!vuongOutboundUrl || vuongOutboundUrl.trim().length === 0) return 'http://127.0.0.1:8080';
     try {
@@ -746,9 +763,9 @@ export async function fetchKhoi1Vertiports(vuongOutboundUrl?: string): Promise<K
       return 'http://127.0.0.1:8080';
     }
   })();
+  const directItems = await fetchJsonArray(`${k1Origin}/api/vertiports/approved`);
   const proxyUrl = `http://127.0.0.1:8000/api/integration/vertiports?source_origin=${encodeURIComponent(k1Origin)}`;
-  const items = await fetchJsonArray(proxyUrl);
-  const resolved = items.length > 0 ? items : await fetchJsonArray(`${k1Origin}/api/vertiports/approved`);
+  const resolved = directItems.length > 0 ? directItems : await fetchJsonArray(proxyUrl);
   return resolved.map(normalizeKhoi1Vertiport).filter((v): v is Khoi1Vertiport => v !== null);
 }
 

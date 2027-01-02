@@ -132,7 +132,8 @@ describe('Khối 1 Sync Normalization & UVIN Matching', () => {
   });
 
   it('normalizes approved Khối 1 rooftop & fixed-wing Vertiports and rejects invalid GPS', () => {
-    expect(DEFAULT_DANANG_VERTIPORTS).toHaveLength(6);
+    expect(DEFAULT_DANANG_VERTIPORTS).toHaveLength(7);
+    expect(DEFAULT_DANANG_VERTIPORTS.some((v) => v.code === 'VP-DN-C4' && v.elevationM === 19.5)).toBe(true);
 
     const roof = normalizeKhoi1Vertiport({
       id: 'vp-1',
