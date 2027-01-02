@@ -135,7 +135,10 @@ class MonitoringDecisionActionTests {
 
         assertEquals(FlightStatus.ACTIVE, flights.findById(plan.getId()).orElseThrow().getStatus());
 
-        // 4. Operator không được REVOKE; Admin cũng không được REVOKE trên quyết định đã OPERATOR_ACCEPTED
+        // 4. Operator và Admin không được REVOKE; Manager cũng không được REVOKE trên quyết định đã OPERATOR_ACCEPTED
+        UserAccount manager = createUser("dec_manager", "MANAGER");
+        MockHttpSession managerSession = loginSession(manager);
+
         mvc.perform(post("/api/integration/monitoring-decisions/{id}/action", decisionId)
                         .session(op1Session)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -145,10 +148,16 @@ class MonitoringDecisionActionTests {
         mvc.perform(post("/api/integration/monitoring-decisions/{id}/action", decisionId)
                         .session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"REVOKE\",\"note\":\"Test\"}"))
+                .andExpect(status().isForbidden());
+
+        mvc.perform(post("/api/integration/monitoring-decisions/{id}/action", decisionId)
+                        .session(managerSession)
+                        .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"action\":\"REVOKE\",\"note\":\"Hủy khẩn cấp từ Khối 4\"}"))
                 .andExpect(status().isBadRequest());
 
-        // 5. Tạo quyết định mới (PENDING_ACTION) -> Admin REVOKE thành công -> FlightPlan ACTIVE -> CANCELLED
+        // 5. Tạo quyết định mới (PENDING_ACTION) -> Manager REVOKE thành công -> FlightPlan ACTIVE -> CANCELLED
         String decisionId2 = "DEC-TEST-002";
         mvc.perform(post("/api/integration/monitoring-decisions")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -166,11 +175,11 @@ class MonitoringDecisionActionTests {
                 .andExpect(status().isOk());
 
         mvc.perform(post("/api/integration/monitoring-decisions/{id}/action", decisionId2)
-                        .session(adminSession)
+                        .session(managerSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"action\":\"REVOKE\",\"note\":\"Hủy khẩn cấp từ Khối 4\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.handlingStatus").value("ADMIN_INTERVENED"))
+                .andExpect(jsonPath("$.handlingStatus").value("MANAGER_INTERVENED"))
                 .andExpect(jsonPath("$.flightStatus").value("CANCELLED"));
 
         assertEquals(FlightStatus.CANCELLED, flights.findById(plan.getId()).orElseThrow().getStatus());

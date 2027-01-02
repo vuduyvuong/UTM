@@ -18,7 +18,7 @@ import vn.utm.service.*;
 
 @RestController
 @RequestMapping("/api/geozones")
-@Tag(name = "Vùng cấm bay", description = "Geozones tĩnh (NFZ/Restricted) và động (UVR/TFR): MANAGER toàn quyền CRUD; ADMIN & OPERATOR xem để đối chiếu.")
+@Tag(name = "Vùng cấm bay", description = "Geozones tĩnh (NFZ/Restricted) và động (UVR/TFR): MANAGER toàn quyền CRUD; OPERATOR xem để lập đường bay; ADMIN không can thiệp.")
 public class GeozoneController {
     private final GeozoneService service;
     private final AuthService auth;
@@ -30,7 +30,7 @@ public class GeozoneController {
 
     @GetMapping
     @Transactional(readOnly = true)
-    @Operation(summary = "Tra cứu vùng cấm/hạn chế bay", description = "Tất cả vai trò đã đăng nhập đều xem được vùng cấm/hạn chế.")
+    @Operation(summary = "Tra cứu vùng cấm/hạn chế bay", description = "Chỉ MANAGER và OPERATOR.")
     @Parameters({
         @Parameter(name = "page", in = ParameterIn.QUERY, schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
         @Parameter(name = "size", in = ParameterIn.QUERY, schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),
@@ -47,9 +47,9 @@ public class GeozoneController {
 
     @GetMapping("/{id}")
     @Transactional(readOnly = true)
-    @Operation(summary = "Xem chi tiết vùng cấm/hạn chế bay")
+    @Operation(summary = "Xem chi tiết vùng cấm/hạn chế bay", description = "Chỉ MANAGER và OPERATOR.")
     public GeozoneResponse get(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
-        auth.requireAccount(session);
+        auth.requireOperational(auth.requireAccount(session));
         return GeozoneResponse.from(service.get(id));
     }
 

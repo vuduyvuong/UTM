@@ -16,7 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -346,6 +346,15 @@ export function VertiportsPage({
       toast.add({ title: 'Vui lòng nhập tên sân đáp UAV', type: 'error' })
       return
     }
+    const elevVal = Number(elevationM)
+    if (!Number.isFinite(elevVal) || elevVal < 0 || elevVal > 115) {
+      toast.add({
+        title: 'Cao độ sân đáp không hợp lệ',
+        description: 'Cao độ phải nằm trong khoảng 0–115 m để đảm bảo khoảng bay dưới trần tối đa 120 m.',
+        type: 'error',
+      })
+      return
+    }
     setSubmitting(true)
     try {
       await api<VertiportRow>('/vertiports', 'POST', {
@@ -667,12 +676,22 @@ export function VertiportsPage({
                         <Input type="number" step="0.5" min="4" value={lengthM} onChange={(e) => setLengthM(e.target.value)} title="Chiều dài (m)" />
                       </div>
                     </Field>
-                    <Field>
-                      <FieldLabel>Cao độ (m) · Sức chứa (UAV)</FieldLabel>
+                    <Field data-invalid={!Number.isFinite(Number(elevationM)) || Number(elevationM) < 0 || Number(elevationM) > 115 || undefined}>
+                      <FieldLabel>Cao độ 0–115m · Sức chứa (UAV)</FieldLabel>
                       <div className="grid grid-cols-2 gap-2">
-                        <Input type="number" step="0.5" value={elevationM} onChange={(e) => setElevationM(e.target.value)} title="Cao độ mặt sân (m)" />
+                        <Input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          max="115"
+                          aria-invalid={!Number.isFinite(Number(elevationM)) || Number(elevationM) < 0 || Number(elevationM) > 115}
+                          value={elevationM}
+                          onChange={(e) => setElevationM(e.target.value)}
+                          title="Cao độ mặt sân (0–115m, trần bay 120m)"
+                        />
                         <Input type="number" step="1" min="1" max="50" value={capacity} onChange={(e) => setCapacity(e.target.value)} title="Sức chứa UAV" />
                       </div>
+                      <FieldDescription>Giới hạn 0–115 m để phù hợp trần bay tối đa 120 m.</FieldDescription>
                     </Field>
                   </div>
 

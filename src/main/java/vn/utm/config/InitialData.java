@@ -131,8 +131,14 @@ public class InitialData implements CommandLineRunner {
     }
 
     private void seedDefaultVertiports() {
-        if (vertiports.count() > 0)
+        if (vertiports.count() > 0) {
+            if (vertiports.findByCodeIgnoreCase("VP-DN-C4").isEmpty()) {
+                saveVertiport("VP-DN-C4", "Vertiport Nóc Tòa Trung Tâm 4", "ROOFTOP_MULTIROTOR",
+                        16.054148, 108.232472, 19.5, 15.5, 12.0, 5.0, "Khu trung tâm Đà Nẵng",
+                        "Bãi đáp nóc tòa nhà trung tâm 4 (19.5m) đồng bộ Gazebo.");
+            }
             return;
+        }
         // 7 rooftop Vertiports aligned 1:1 with Gazebo danang_city_uav_world.sdf
         // (origin 16.054, 108.2305)
         saveVertiport("VP-DN-C1", "Vertiport Nóc Tòa Trung Tâm 1", "ROOFTOP_MULTIROTOR",
@@ -144,6 +150,9 @@ public class InitialData implements CommandLineRunner {
         saveVertiport("VP-DN-C3", "Vertiport Nóc Tòa Trung Tâm 3", "ROOFTOP_MULTIROTOR",
                 16.054919, 108.231227, 14.7, 11.0, 14.5, 95.0, "Khu trung tâm Đà Nẵng",
                 "Bãi đáp nóc tòa nhà cụm trung tâm.");
+        saveVertiport("VP-DN-C4", "Vertiport Nóc Tòa Trung Tâm 4", "ROOFTOP_MULTIROTOR",
+                16.054148, 108.232472, 19.5, 15.5, 12.0, 5.0, "Khu trung tâm Đà Nẵng",
+                "Bãi đáp nóc tòa nhà trung tâm 4 (19.5m) đồng bộ Gazebo.");
         saveVertiport("VP-DN-ADMIN", "Vertiport Nóc Tháp Hành Chính Bắc", "ROOFTOP_MULTIROTOR",
                 16.066522, 108.222215, 114.3, 32.0, 26.0, 175.0, "Bờ Tây Bắc Sông Hàn",
                 "Bãi đáp nóc tòa tháp cao tầng 114.3m.");

@@ -75,7 +75,7 @@ public class LogController {
 
     @GetMapping("/logs/my")
     @Operation(tags = {
-            "Nhật ký" }, summary = "Xem nhật ký của tôi", description = "Mọi tài khoản đều xem được lịch sử thao tác và chuyến bay của chính mình.")
+            "Nhật ký" }, summary = "Xem nhật ký của tôi", description = "Chỉ ADMIN.")
     public PageResponse<SystemLogResponse> myLogs(@Parameter(hidden = true) @RequestParam Map<String, String> params,
             @Parameter(hidden = true) HttpSession session) {
         return queries.myLogs(params, auth.requireAccount(session)).map(SystemLogResponse::from);

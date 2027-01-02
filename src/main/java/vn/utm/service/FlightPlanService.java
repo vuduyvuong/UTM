@@ -255,6 +255,12 @@ public class FlightPlanService {
                 || Math.abs(endpoint.path("longitude").asDouble() - pad.getLongitude()) > tolerance) {
             throw new IllegalArgumentException("Tọa độ waypoint " + label + " không khớp sân đáp đã chọn");
         }
+        if (!endpoint.path("altitude").isNumber()
+                || endpoint.path("altitude").asDouble() + 1e-6 < pad.getElevationM()) {
+            throw new IllegalArgumentException(String.format(Locale.ROOT,
+                    "Độ cao waypoint %s (%.1f m) không được thấp hơn cao độ sân đáp %s (%.1f m)",
+                    label, endpoint.path("altitude").asDouble(0.0), pad.getCode(), pad.getElevationM()));
+        }
     }
 
     private String selectedVertiportLabel(UUID id, String fallback) {

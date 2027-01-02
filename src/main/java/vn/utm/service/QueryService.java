@@ -227,6 +227,7 @@ public class QueryService {
     }
 
     public PageResponse<SystemLog> myLogs(Map<String, String> params, UserAccount actor) {
+        auth.requireAdmin(actor);
         Specification<SystemLog> spec = active(params);
         spec = spec.and((root, query, cb) -> cb.equal(root.get("user").get("id"), actor.getId()));
         String actionType = params.get("type");

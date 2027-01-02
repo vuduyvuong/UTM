@@ -28,7 +28,7 @@ public class RoleController {
     }
 
     @GetMapping("/roles")
-    @Operation(tags = { "Vai trò" }, summary = "Tra cứu vai trò", description = "Tài khoản đã đăng nhập.")
+    @Operation(tags = { "Vai trò" }, summary = "Tra cứu vai trò", description = "Chỉ ADMIN.")
     @Parameters({
             @Parameter(name = "page", in = ParameterIn.QUERY, description = "Trang bắt đầu từ 0", schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
             @Parameter(name = "size", in = ParameterIn.QUERY, description = "Số bản ghi mỗi trang", schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),
@@ -41,7 +41,7 @@ public class RoleController {
     }
 
     @GetMapping("/roles/{id}")
-    @Operation(tags = { "Vai trò" }, summary = "Xem vai trò", description = "Tài khoản đã đăng nhập.")
+    @Operation(tags = { "Vai trò" }, summary = "Xem vai trò", description = "Chỉ ADMIN.")
     public RoleResponse role(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
         auth.requireAdmin(auth.requireAccount(session));
         return RoleResponse.from(service.role(id));

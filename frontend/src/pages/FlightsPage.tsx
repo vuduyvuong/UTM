@@ -403,7 +403,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     }
   }
 
-  function setEndpointFromInput(which: 'DEP' | 'DEST', lat: number, lng: number) {
+  function setEndpointFromInput(which: 'DEP' | 'DEST', lat: number, lng: number, explicitAltitude?: number) {
     setWaypoints((prev) => {
       const list = prev.length >= 2 ? [...prev] : [emptyWaypoint(String(defaultAltitude)), emptyWaypoint(String(defaultAltitude))]
       const targetIdx = which === 'DEP' ? 0 : list.length - 1
@@ -411,7 +411,12 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
         ...list[targetIdx],
         latitude: String(lat),
         longitude: String(lng),
-        altitude: list[targetIdx].altitude.trim() ? list[targetIdx].altitude : String(defaultAltitude),
+        altitude:
+          explicitAltitude !== undefined
+            ? String(explicitAltitude)
+            : list[targetIdx].altitude.trim()
+              ? list[targetIdx].altitude
+              : String(defaultAltitude),
       }
       return syncEndpointTimes(startTime, endTime, list)
     })
@@ -426,7 +431,8 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     const label = `${pad.name} (${pad.code})`
     if (which === 'DEP') setDepartureName(label)
     else setDestinationName(label)
-    setEndpointFromInput(which, pad.latitude, pad.longitude)
+    const targetAlt = Math.min(120, Math.round((Math.max(0, pad.elevationM) + 5) * 10) / 10)
+    setEndpointFromInput(which, pad.latitude, pad.longitude, targetAlt)
   }
 
   function openEditFlight(flight: FlightPlan) {
@@ -617,6 +623,26 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
     if (parsed[0]._ms !== startMs || parsed[parsed.length - 1]._ms !== endMs) {
       setFormError('Thời gian waypoint đầu/cuối phải khớp với giờ cất/hạ cánh.')
       return
+    }
+
+    if (departureVertiportId) {
+      const depPad = approvedVertiports.find((pad) => pad.id === departureVertiportId)
+      if (depPad && parsed[0].altitude + 1e-6 < depPad.elevationM) {
+        setFormError(
+          `Waypoint 1 (điểm đi): Độ cao ${parsed[0].altitude}m không được thấp hơn cao độ sân đáp ${depPad.code} (${depPad.elevationM}m).`,
+        )
+        return
+      }
+    }
+    if (destinationVertiportId) {
+      const destPad = approvedVertiports.find((pad) => pad.id === destinationVertiportId)
+      const lastWp = parsed[parsed.length - 1]
+      if (destPad && lastWp.altitude + 1e-6 < destPad.elevationM) {
+        setFormError(
+          `Waypoint ${parsed.length} (điểm đến): Độ cao ${lastWp.altitude}m không được thấp hơn cao độ sân đáp ${destPad.code} (${destPad.elevationM}m).`,
+        )
+        return
+      }
     }
 
     const cleanPoints: Waypoint[] = parsed.map(({ latitude, longitude, altitude, time }) => ({
@@ -1493,7 +1519,9 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                           <Select value={value || 'NONE'} onValueChange={(id) => selectVertiport(which, id || 'NONE')}>
                             <SelectTrigger className="w-full">
                               <SelectValue>
-                                {selected ? `${selected.name} (${selected.code})` : 'Tự nhập hoặc chọn trên bản đồ'}
+                                {selected
+                                  ? `${selected.name} (${selected.code} · ${selected.elevationM}m)`
+                                  : 'Tự nhập hoặc chọn trên bản đồ'}
                               </SelectValue>
                             </SelectTrigger>
                             <SelectContent>
@@ -1501,7 +1529,7 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                                 <SelectItem value="NONE">Tự nhập hoặc chọn trên bản đồ</SelectItem>
                                 {approvedVertiports.map((pad) => (
                                   <SelectItem key={pad.id} value={pad.id}>
-                                    {pad.code} · {pad.name}
+                                    {pad.code} · {pad.name} ({pad.elevationM}m)
                                   </SelectItem>
                                 ))}
                               </SelectGroup>
@@ -1510,9 +1538,11 @@ export function FlightsPage({ me, onDataChanged }: FlightsPageProps) {
                           <FieldDescription>
                             {vertiportsLoading
                               ? 'Đang tải sân đáp đã duyệt…'
-                              : approvedVertiports.length
-                                ? 'Chọn sân sẽ tự điền tên và tọa độ waypoint đầu/cuối.'
-                                : 'Chưa có sân đáp được duyệt; bạn vẫn có thể nhập địa điểm hoặc chọn trên bản đồ.'}
+                              : selected
+                                ? `Cao độ mặt sân ${selected.elevationM}m → tự gán độ cao waypoint ${Math.min(120, Math.round((Math.max(0, selected.elevationM) + 5) * 10) / 10)}m (trần 120m).`
+                                : approvedVertiports.length
+                                  ? 'Chọn sân sẽ tự điền tên, tọa độ và độ cao = min(120m, cao độ sân + 5m).'
+                                  : 'Chưa có sân đáp được duyệt; bạn vẫn có thể nhập địa điểm hoặc chọn trên bản đồ.'}
                           </FieldDescription>
                         </Field>
                       )

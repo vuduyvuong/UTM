@@ -92,7 +92,7 @@ public class FlightController {
 
     @GetMapping("/flights")
     @Operation(tags = {
-            "Kế hoạch bay" }, summary = "Tra cứu kế hoạch bay", description = "OPERATOR chỉ thấy kế hoạch của mình; MANAGER thấy toàn hệ thống.")
+            "Kế hoạch bay" }, summary = "Tra cứu kế hoạch bay", description = "OPERATOR chỉ thấy kế hoạch của mình; MANAGER và ADMIN (phục vụ màn hình Recall) thấy toàn hệ thống.")
     @Parameters({
             @Parameter(name = "page", in = ParameterIn.QUERY, description = "Trang bắt đầu từ 0", schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
             @Parameter(name = "size", in = ParameterIn.QUERY, description = "Số bản ghi mỗi trang", schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),

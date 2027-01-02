@@ -256,16 +256,17 @@ class UtmApplicationTests {
         mvc.perform(put("/api/flights/{id}/status", id).session(account.session).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
         MockHttpSession manager = staff("MANAGER");
-        mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"status\":\"COMPLETED\"}")).andExpect(status().isForbidden());
-        mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
+        MockHttpSession admin = staff("ADMIN");
+        mvc.perform(put("/api/flights/{id}/status", id).session(admin).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
-        mvc.perform(put("/api/flights/{id}/status", id).session(staff("ADMIN")).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"COMPLETED\"}")).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
         mvc.perform(get("/api/flights/active-or-approved").session(manager)).andExpect(status().isOk()).andExpect(jsonPath("$.content").isNotEmpty());
-        MockHttpSession admin = staff("ADMIN");
         mvc.perform(delete("/api/drones/{id}", droneId).session(account.session)).andExpect(status().isForbidden());
-        mvc.perform(delete("/api/drones/{id}", droneId).session(admin)).andExpect(status().isBadRequest());
+        mvc.perform(delete("/api/drones/{id}", droneId).session(admin)).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/drones/{id}", droneId).session(manager)).andExpect(status().isBadRequest());
         mvc.perform(post("/api/drones/{id}/request-delete", droneId).session(account.session)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Ngừng sử dụng\"}"))
                 .andExpect(status().isBadRequest());
@@ -273,17 +274,18 @@ class UtmApplicationTests {
         mvc.perform(post("/api/drones/{id}/request-delete", droneId).session(account.session)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Ngừng sử dụng\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(true));
-        mvc.perform(delete("/api/drones/{id}", droneId).session(admin)).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/drones/{id}", droneId).session(manager)).andExpect(status().isNoContent());
         Drone deleted = drones.findById(UUID.fromString(droneId)).orElseThrow();
-        assertNotNull(deleted.getDeletedAt()); assertEquals(admin.getAttribute(AuthService.SESSION_ACCOUNT_ID), deleted.getDeletedBy());
+        assertNotNull(deleted.getDeletedAt()); assertEquals(manager.getAttribute(AuthService.SESSION_ACCOUNT_ID), deleted.getDeletedBy());
         mvc.perform(get("/api/drones?isActive=false").session(account.session)).andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(droneId));
         mvc.perform(put("/api/drones/{id}/restore", droneId).session(account.session)).andExpect(status().isForbidden());
-        mvc.perform(put("/api/drones/{id}/restore", droneId).session(admin)).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/drones/{id}/restore", droneId).session(manager)).andExpect(status().isBadRequest());
         mvc.perform(post("/api/drones/{id}/request-restore", droneId).session(account.session)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Cần dùng lại\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.restoreRequested").value(true));
-        mvc.perform(put("/api/drones/{id}/restore", droneId).session(admin)).andExpect(status().isOk()).andExpect(jsonPath("$.deletedAt").isEmpty());
-        mvc.perform(get("/api/logs/action?type=FLIGHT_SUBMIT").session(manager)).andExpect(status().isOk()).andExpect(jsonPath("$.content").isNotEmpty());
+        mvc.perform(put("/api/drones/{id}/restore", droneId).session(manager)).andExpect(status().isOk()).andExpect(jsonPath("$.deletedAt").isEmpty());
+        mvc.perform(get("/api/logs/action?type=FLIGHT_SUBMIT").session(manager)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/logs/action?type=FLIGHT_SUBMIT").session(admin)).andExpect(status().isOk()).andExpect(jsonPath("$.content").isNotEmpty());
         mvc.perform(post("/api/auth/logout").session(account.session)).andExpect(status().isNoContent());
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsString(Map.of("username", account.username, "password", "Matkhau@123"))))
@@ -324,12 +326,12 @@ class UtmApplicationTests {
         String id = submit(account, plan(createDrone(account)));
         MockHttpSession manager = staff("MANAGER");
         MockHttpSession admin = staff("ADMIN");
-        mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
         mvc.perform(put("/api/flights/{id}/status", id).session(admin).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
+        mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk());
         for (String next : List.of("ACTIVE", "COMPLETED")) {
-            mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
+            mvc.perform(put("/api/flights/{id}/status", id).session(admin).contentType(MediaType.APPLICATION_JSON)
                     .content(mapper.writeValueAsString(Map.of("status", next))))
                     .andExpect(status().isForbidden());
             mvc.perform(put("/api/flights/{id}/status", id).session(account.session).contentType(MediaType.APPLICATION_JSON)
@@ -340,23 +342,23 @@ class UtmApplicationTests {
         FlightPlan deleted = flights.findById(UUID.fromString(id)).orElseThrow();
         deleted.softDelete(UUID.fromString(account.id)); flights.saveAndFlush(deleted);
         mvc.perform(put("/api/flights/{id}/restore", id).session(account.session)).andExpect(status().isForbidden());
-        mvc.perform(put("/api/flights/{id}/restore", id).session(manager)).andExpect(status().isForbidden());
-        mvc.perform(put("/api/flights/{id}/restore", id).session(admin)).andExpect(status().isOk())
+        mvc.perform(put("/api/flights/{id}/restore", id).session(admin)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/flights/{id}/restore", id).session(manager)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.isActive").value(true)).andExpect(jsonPath("$.status").value("COMPLETED"));
 
-        // Admin REJECTED and revoke require non-blank reviewNote
+        // Manager REJECTED and revoke require non-blank reviewNote
         String id2 = submit(account, plan(createDrone(account)));
-        mvc.perform(put("/api/flights/{id}/status", id2).session(admin).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/status", id2).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"REJECTED\",\"reviewNote\":\"  \"}")).andExpect(status().isBadRequest());
-        mvc.perform(put("/api/flights/{id}/status", id2).session(admin).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/status", id2).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"REJECTED\",\"reviewNote\":\"Vi phạm vùng cấm\"}")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REJECTED"));
         String id3 = submit(account, plan(createDrone(account)));
-        mvc.perform(put("/api/flights/{id}/status", id3).session(admin).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/status", id3).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk());
-        mvc.perform(put("/api/flights/{id}/revoke", id3).session(admin).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/revoke", id3).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"reviewNote\":\"\"}")).andExpect(status().isBadRequest());
-        mvc.perform(put("/api/flights/{id}/revoke", id3).session(admin).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/revoke", id3).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"reviewNote\":\"Thời tiết xấu\"}")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
 
@@ -417,9 +419,9 @@ class UtmApplicationTests {
                 .andExpect(jsonPath("$.content[*].status").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("PENDING"))));
         mvc.perform(put("/api/flights/{id}/status", id).session(operator.session).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
-        mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
         mvc.perform(put("/api/flights/{id}/status", id).session(staff("ADMIN")).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"APPROVED\"}")).andExpect(status().isForbidden());
+        mvc.perform(put("/api/flights/{id}/status", id).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk());
         mvc.perform(get("/api/flights?status=APPROVED").session(manager)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[*].status").value(org.hamcrest.Matchers.everyItem(org.hamcrest.Matchers.is("APPROVED"))));
@@ -444,29 +446,34 @@ class UtmApplicationTests {
         mvc.perform(get("/api/flights/operator/{id}", operator.id).session(operator.session))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].id").value(flightId));
         mvc.perform(get("/api/flights/{id}", flightId).session(other.session)).andExpect(status().isForbidden());
+        var admin = staff("ADMIN");
         mvc.perform(get("/api/roles/{id}", roles.findByCode("OPERATOR").orElseThrow().getId()).session(operator.session))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/roles/{id}", roles.findByCode("OPERATOR").orElseThrow().getId()).session(admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("OPERATOR"));
         mvc.perform(get("/api/users/{id}", operator.id).session(operator.session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.passwordHash").doesNotExist());
         mvc.perform(get("/api/users").param("keyword", operator.username).param("isLocked", "false").session(manager))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/users").param("keyword", operator.username).param("isLocked", "false").session(admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
-        var logs = mvc.perform(get("/api/logs/user/{id}", operator.id).session(manager)).andExpect(status().isOk())
+        var logs = mvc.perform(get("/api/logs/user/{id}", operator.id).session(admin)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2))).andReturn();
         String logId = mapper.readTree(logs.getResponse().getContentAsString()).get("content").get(0).get("id").asText();
-        mvc.perform(get("/api/logs/{id}", logId).session(manager)).andExpect(status().isOk());
-        mvc.perform(get("/api/logs/action").param("type", "FLIGHT_SUBMIT").session(manager))
+        mvc.perform(get("/api/logs/{id}", logId).session(admin)).andExpect(status().isOk());
+        mvc.perform(get("/api/logs/action").param("type", "FLIGHT_SUBMIT").session(admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].actionType").value("FLIGHT_SUBMIT"));
         mvc.perform(get("/api/logs/{id}", logId).session(operator.session)).andExpect(status().isForbidden());
     }
 
     @Test void excelSoftDeleteRecordsActorAndKeepsDroneUniqueness() throws Exception {
-        MockHttpSession admin = staff("ADMIN");
+        MockHttpSession manager = staff("MANAGER");
         var operator = register(); String droneId = createDrone(operator);
         String serial = drones.findById(UUID.fromString(droneId)).orElseThrow().getSerialNumber();
         mvc.perform(post("/api/drones/{id}/request-delete", droneId).session(operator.session)).andExpect(status().isOk());
-        mvc.perform(delete("/api/drones/{id}", droneId).session(admin)).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/drones/{id}", droneId).session(manager)).andExpect(status().isNoContent());
         var deleted = drones.findById(UUID.fromString(droneId)).orElseThrow();
-        assertEquals(admin.getAttribute(AuthService.SESSION_ACCOUNT_ID), deleted.getDeletedBy());
+        assertEquals(manager.getAttribute(AuthService.SESSION_ACCOUNT_ID), deleted.getDeletedBy());
         assertNotNull(deleted.getDeletedAt());
         mvc.perform(get("/api/drones?isActive=false").session(operator.session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.content[0].id").value(droneId));
@@ -474,7 +481,7 @@ class UtmApplicationTests {
                 .content(mapper.writeValueAsString(Map.of("serialNumber", serial, "model", "Duplicate", "maxFlightTime", 20, "maxSpeed", 10))))
                 .andExpect(status().isBadRequest());
         mvc.perform(post("/api/drones/{id}/request-restore", droneId).session(operator.session)).andExpect(status().isOk());
-        mvc.perform(put("/api/drones/{id}/restore", droneId).session(admin)).andExpect(status().isOk())
+        mvc.perform(put("/api/drones/{id}/restore", droneId).session(manager)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.isActive").value(true)).andExpect(jsonPath("$.deletedAt").isEmpty());
     }
 
@@ -601,7 +608,7 @@ class UtmApplicationTests {
 
         mvc.perform(get("/api/geozones").session(operator.session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)));
-        mvc.perform(get("/api/geozones").session(admin)).andExpect(status().isOk());
+        mvc.perform(get("/api/geozones").session(admin)).andExpect(status().isForbidden());
 
         zoneReq.put("name", "Vùng TFR cập nhật");
         mvc.perform(put("/api/geozones/{id}", zoneId).session(manager).contentType(MediaType.APPLICATION_JSON)
@@ -616,7 +623,7 @@ class UtmApplicationTests {
         String flightId = submit(operator, plan(droneId));
         String serial = drones.findById(UUID.fromString(droneId)).orElseThrow().getSerialNumber();
 
-        mvc.perform(put("/api/flights/{id}/status", flightId).session(admin).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/status", flightId).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk());
         mvc.perform(put("/api/flights/{id}/status", flightId).session(other.session).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"ACTIVE\"}")).andExpect(status().isForbidden());
@@ -625,13 +632,13 @@ class UtmApplicationTests {
         mvc.perform(put("/api/flights/{id}/status", flightId).session(operator.session).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"COMPLETED\"}")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
 
-        // 3. ADMIN can revoke an APPROVED flight (e.g., emergency UVR)
+        // 3. MANAGER can revoke an APPROVED flight (e.g., emergency UVR); ADMIN is forbidden
         String flight2Id = submit(operator, plan(createDrone(operator)));
-        mvc.perform(put("/api/flights/{id}/status", flight2Id).session(admin).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/status", flight2Id).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk());
         mvc.perform(put("/api/flights/{id}/revoke", flight2Id).session(operator.session)).andExpect(status().isForbidden());
-        mvc.perform(put("/api/flights/{id}/revoke", flight2Id).session(manager)).andExpect(status().isForbidden());
-        mvc.perform(put("/api/flights/{id}/revoke", flight2Id).session(admin).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/revoke", flight2Id).session(admin)).andExpect(status().isForbidden());
+        mvc.perform(put("/api/flights/{id}/revoke", flight2Id).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"reviewNote\":\"Có vùng UVR khẩn cấp\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CANCELLED"));
 
@@ -656,8 +663,8 @@ class UtmApplicationTests {
                 .andExpect(jsonPath("$.scope").value("ALL_SYSTEM"))
                 .andExpect(jsonPath("$.activeUavs[*].droneId", org.hamcrest.Matchers.hasItem("FOREIGN-UAV")));
 
-        mvc.perform(get("/api/logs/my").session(operator.session)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalElements").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)));
+        mvc.perform(get("/api/logs/my").session(operator.session)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/logs/my").session(admin)).andExpect(status().isOk());
         mvc.perform(get("/api/flights/export.csv").session(operator.session)).andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(serial)));
         mvc.perform(get("/api/flights/export.csv").session(manager)).andExpect(status().isOk())
@@ -726,7 +733,7 @@ class UtmApplicationTests {
                 .andExpect(jsonPath("$.assignedCertificateType").value("BVLOS")).andReturn();
         String flightId = mapper.readTree(submitted.getResponse().getContentAsString()).get("id").asText();
 
-        mvc.perform(put("/api/flights/{id}/status", flightId).session(admin).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(put("/api/flights/{id}/status", flightId).session(manager).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"status\":\"APPROVED\"}")).andExpect(status().isOk());
 
         // Verify Khối 2 & Khối 4 outbox deliveries are both MOCK_DELIVERED
@@ -795,13 +802,14 @@ class UtmApplicationTests {
         mvc.perform(get("/api/flights").param("keyword", serial).session(manager)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(1));
 
-        // 4. System logs summary, keyword/type search, and CSV export
-        mvc.perform(get("/api/logs/summary").session(manager)).andExpect(status().isOk())
+        // 4. System logs summary, keyword/type search, and CSV export (ADMIN only)
+        mvc.perform(get("/api/logs/summary").session(manager)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/logs/summary").session(admin)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalLogs").value(org.hamcrest.Matchers.greaterThanOrEqualTo(1)))
                 .andExpect(jsonPath("$.byAction.SAFETY_CONFIG_SAVE").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)));
-        mvc.perform(get("/api/logs").param("keyword", "SAFETY_CONFIG").session(manager)).andExpect(status().isOk())
+        mvc.perform(get("/api/logs").param("keyword", "SAFETY_CONFIG").session(admin)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(org.hamcrest.Matchers.greaterThanOrEqualTo(2)));
-        mvc.perform(get("/api/logs/export.csv").session(manager)).andExpect(status().isOk())
+        mvc.perform(get("/api/logs/export.csv").session(admin)).andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("log_id,created_at_utc,actor_username,actor_role,action_type,details")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("SAFETY_CONFIG_SAVE")));
     }
@@ -911,9 +919,10 @@ class UtmApplicationTests {
                 .andExpect(jsonPath("$.verificationStatus").value("PENDING"))
                 .andExpect(jsonPath("$.verificationNote").isEmpty());
 
-        // Crew delete & restore request workflow
+        // Crew delete & restore request workflow (MANAGER approves, ADMIN forbidden)
         mvc.perform(delete("/api/crew/{id}", crewId).session(business.session)).andExpect(status().isForbidden());
-        mvc.perform(delete("/api/crew/{id}", crewId).session(admin)).andExpect(status().isBadRequest());
+        mvc.perform(delete("/api/crew/{id}", crewId).session(admin)).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/crew/{id}", crewId).session(manager)).andExpect(status().isBadRequest());
         mvc.perform(post("/api/crew/{id}/request-delete", crewId).session(business.session)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Nghỉ việc\"}"))
                 .andExpect(status().isOk())
@@ -924,14 +933,14 @@ class UtmApplicationTests {
         mvc.perform(post("/api/crew/{id}/request-delete", crewId).session(business.session)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Chuyển công tác\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(true));
-        mvc.perform(put("/api/crew/{id}/reject-delete", crewId).session(admin))
+        mvc.perform(put("/api/crew/{id}/reject-delete", crewId).session(manager))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(false));
         mvc.perform(post("/api/crew/{id}/request-delete", crewId).session(business.session))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.deleteRequested").value(true));
-        mvc.perform(delete("/api/crew/{id}", crewId).session(admin)).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/crew/{id}", crewId).session(manager)).andExpect(status().isNoContent());
 
         mvc.perform(put("/api/crew/{id}/restore", crewId).session(business.session)).andExpect(status().isForbidden());
-        mvc.perform(put("/api/crew/{id}/restore", crewId).session(admin)).andExpect(status().isBadRequest());
+        mvc.perform(put("/api/crew/{id}/restore", crewId).session(manager)).andExpect(status().isBadRequest());
         mvc.perform(post("/api/crew/{id}/request-restore", crewId).session(business.session)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Quay lại làm việc\"}"))
                 .andExpect(status().isOk())
@@ -941,11 +950,11 @@ class UtmApplicationTests {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.restoreRequested").value(false));
         mvc.perform(post("/api/crew/{id}/request-restore", crewId).session(business.session))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.restoreRequested").value(true));
-        mvc.perform(put("/api/crew/{id}/reject-restore", crewId).session(admin))
+        mvc.perform(put("/api/crew/{id}/reject-restore", crewId).session(manager))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.restoreRequested").value(false));
         mvc.perform(post("/api/crew/{id}/request-restore", crewId).session(business.session))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.restoreRequested").value(true));
-        mvc.perform(put("/api/crew/{id}/restore", crewId).session(admin)).andExpect(status().isOk())
+        mvc.perform(put("/api/crew/{id}/restore", crewId).session(manager)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.isActive").value(true))
                 .andExpect(jsonPath("$.deleteRequested").value(false))
                 .andExpect(jsonPath("$.restoreRequested").value(false));

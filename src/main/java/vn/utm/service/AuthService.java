@@ -126,6 +126,10 @@ public class AuthService {
     }
 
     public void requireStaff(UserAccount user) { if (!isStaff(user)) deny(); }
+    public void requireOperational(UserAccount user) {
+        String code = user.getRole().getCode();
+        if (!"MANAGER".equals(code) && !"OPERATOR".equals(code)) deny();
+    }
     public void requireOperator(UserAccount user) { if (!user.getRole().getCode().equals("OPERATOR")) deny(); }
     public void requireAdmin(UserAccount user) { if (!user.getRole().getCode().equals("ADMIN")) deny(); }
     public void requireManager(UserAccount user) { if (!user.getRole().getCode().equals("MANAGER")) deny(); }

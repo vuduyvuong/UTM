@@ -4,10 +4,12 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpSession;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import vn.utm.integration.Khoi4SyncService;
 import vn.utm.model.UserAccount;
 import vn.utm.model.Vertiport;
 import vn.utm.repository.VertiportRepository;
@@ -22,10 +24,17 @@ public class VertiportController {
 
     private final VertiportRepository repo;
     private final AuthService auth;
+    private final Khoi4SyncService syncService;
 
     public VertiportController(VertiportRepository repo, AuthService auth) {
+        this(repo, auth, null);
+    }
+
+    @Autowired
+    public VertiportController(VertiportRepository repo, AuthService auth, Khoi4SyncService syncService) {
         this.repo = repo;
         this.auth = auth;
+        this.syncService = syncService;
     }
 
     @GetMapping
@@ -45,6 +54,9 @@ public class VertiportController {
 
         List<Map<String, Object>> out = new ArrayList<>();
         for (Vertiport v : repo.findByActiveTrueOrderByCreatedAtDesc()) {
+            if (v.getDeletedAt() != null) {
+                continue;
+            }
             boolean isMine = v.getOwner() != null && v.getOwner().getId().equals(me.getId());
             if (!isStaff && !isMine && !"APPROVED".equalsIgnoreCase(v.getApprovalStatus())) {
                 continue;
@@ -67,12 +79,16 @@ public class VertiportController {
         return out;
     }
 
+    @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.OPTIONS})
     @GetMapping("/approved")
     @Transactional(readOnly = true)
     @Operation(summary = "Danh sách sân đáp UAV đã duyệt (cho tích hợp Khối 2 Gazebo & Khối 4 3D)")
     public List<Map<String, Object>> listApprovedPublic() {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Vertiport v : repo.findByActiveTrueAndApprovalStatusOrderByCreatedAtDesc("APPROVED")) {
+            if (v.getDeletedAt() != null) {
+                continue;
+            }
             out.add(toDto(v));
         }
         return out;
@@ -113,6 +129,10 @@ public class VertiportController {
         }
 
         double elevationM = optDouble(body, "elevationM", 0.0);
+        if (elevationM < 0 || elevationM > 115) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Cao độ sân đáp phải nằm trong khoảng 0–115 m (trần bay tối đa 120 m)");
+        }
         double widthM = optDouble(body, "widthM", "GROUND_FIXED_WING".equals(padType) ? 20.0 : 14.0);
         double lengthM = optDouble(body, "lengthM", "GROUND_FIXED_WING".equals(padType) ? 180.0 : 14.0);
         double yawDeg = optDouble(body, "yawDeg", 0.0);
@@ -149,7 +169,11 @@ public class VertiportController {
             v.setApprovalNote("Đang chờ cơ quan quản lý thẩm định");
         }
 
-        return toDto(repo.save(v));
+        Vertiport saved = repo.save(v);
+        if (syncService != null && "APPROVED".equalsIgnoreCase(saved.getApprovalStatus())) {
+            syncService.pushVertiport("vertiport.approved", saved);
+        }
+        return toDto(saved);
     }
 
     @PutMapping("/{id}/approve")
@@ -168,7 +192,11 @@ public class VertiportController {
         String note = body == null ? "" : optString(body, "note");
         v.setApprovalNote(note.isBlank() ? "Đã phê duyệt khai thác sân đáp" : note);
         v.recordActor(me.getId());
-        return toDto(repo.save(v));
+        Vertiport saved = repo.save(v);
+        if (syncService != null) {
+            syncService.pushVertiport("vertiport.approved", saved);
+        }
+        return toDto(saved);
     }
 
     @PutMapping("/{id}/reject")
@@ -187,7 +215,11 @@ public class VertiportController {
         String note = body == null ? "" : optString(body, "note");
         v.setApprovalNote(note.isBlank() ? "Không đạt yêu cầu an toàn không phận" : note);
         v.recordActor(me.getId());
-        return toDto(repo.save(v));
+        Vertiport saved = repo.save(v);
+        if (syncService != null) {
+            syncService.pushVertiport("vertiport.rejected", saved);
+        }
+        return toDto(saved);
     }
 
     @DeleteMapping("/{id}")
@@ -204,7 +236,10 @@ public class VertiportController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Bạn không có quyền xóa sân đáp này");
         }
         v.softDelete(me.getId());
-        repo.save(v);
+        Vertiport saved = repo.save(v);
+        if (syncService != null) {
+            syncService.pushVertiport("vertiport.deleted", saved);
+        }
     }
 
     private boolean isManager(UserAccount user) {

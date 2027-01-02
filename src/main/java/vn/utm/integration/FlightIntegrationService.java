@@ -59,7 +59,7 @@ public class FlightIntegrationService {
 
     @Transactional(readOnly = true)
     public List<IntegrationDelivery> list(String status, UserAccount actor) {
-        auth.requireStaff(actor);
+        auth.requireAdmin(actor);
         if (status == null || status.isBlank()) return deliveries.findTop100ByOrderByCreatedAtDesc();
         DeliveryStatus parsed;
         try { parsed = DeliveryStatus.valueOf(status); }
@@ -69,13 +69,13 @@ public class FlightIntegrationService {
 
     @Transactional(readOnly = true)
     public List<IntegrationDelivery> forFlight(FlightPlan flight, UserAccount actor) {
-        auth.requireOwner(flight.getOperator().getId(), actor);
+        requireManagerOrOwner(flight, actor);
         return deliveries.findTop100ByFlightIdOrderByCreatedAtDesc(flight.getId());
     }
 
     @Transactional(readOnly = true)
     public JsonNode acceptedPlan(FlightPlan flight, UserAccount actor) {
-        auth.requireOwner(flight.getOperator().getId(), actor);
+        requireManagerOrOwner(flight, actor);
         requireAccepted(flight);
         var snapshot = deliveries.findByFlightIdAndTargetAndEventTypeAndFlightStatus(
                 flight.getId(), IntegrationTarget.SIMULATION, "flightplan.accepted", FlightStatus.APPROVED);
@@ -127,6 +127,12 @@ public class FlightIntegrationService {
         log.setDetails(id + ":" + delivery.getTarget() + ":" + delivery.getStatus());
         log.recordActor(actor.getId()); logs.save(log);
         return delivery;
+    }
+
+    private void requireManagerOrOwner(FlightPlan flight, UserAccount actor) {
+        boolean isManager = "MANAGER".equals(actor.getRole().getCode());
+        boolean isOwner = flight.getOperator() != null && flight.getOperator().getId().equals(actor.getId());
+        if (!isManager && !isOwner) auth.deny();
     }
 
     private void requireAccepted(FlightPlan flight) {

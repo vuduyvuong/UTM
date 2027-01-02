@@ -18,7 +18,7 @@ import vn.utm.service.*;
 
 @RestController
 @RequestMapping("/api/safety-configs")
-@Tag(name = "Ngưỡng an toàn", description = "Cấu hình tham số tách biệt (Separation Minima) và ngưỡng quy tắc duyệt: MANAGER toàn quyền CRUD; ADMIN & OPERATOR xem để đối chiếu.")
+@Tag(name = "Ngưỡng an toàn", description = "Cấu hình tham số tách biệt (Separation Minima) và ngưỡng quy tắc duyệt: MANAGER toàn quyền CRUD; OPERATOR xem để đối chiếu; ADMIN không can thiệp.")
 public class SafetyConfigController {
     private final SafetyConfigService service;
     private final AuthService auth;
@@ -30,7 +30,7 @@ public class SafetyConfigController {
 
     @GetMapping
     @Transactional(readOnly = true)
-    @Operation(summary = "Tra cứu cấu hình ngưỡng an toàn", description = "Tất cả vai trò đã đăng nhập đều xem được ngưỡng an toàn đang áp dụng.")
+    @Operation(summary = "Tra cứu cấu hình ngưỡng an toàn", description = "Chỉ MANAGER và OPERATOR.")
     @Parameters({
         @Parameter(name = "page", in = ParameterIn.QUERY, schema = @Schema(type = "integer", minimum = "0", defaultValue = "0")),
         @Parameter(name = "size", in = ParameterIn.QUERY, schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "10")),
@@ -46,9 +46,9 @@ public class SafetyConfigController {
 
     @GetMapping("/{id}")
     @Transactional(readOnly = true)
-    @Operation(summary = "Xem chi tiết cấu hình ngưỡng an toàn")
+    @Operation(summary = "Xem chi tiết cấu hình ngưỡng an toàn", description = "Chỉ MANAGER và OPERATOR.")
     public SafetyConfigResponse get(@PathVariable UUID id, @Parameter(hidden = true) HttpSession session) {
-        auth.requireAccount(session);
+        auth.requireOperational(auth.requireAccount(session));
         return SafetyConfigResponse.from(service.get(id));
     }
 

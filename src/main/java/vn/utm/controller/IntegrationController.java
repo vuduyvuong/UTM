@@ -31,13 +31,14 @@ public class IntegrationController {
     private final GeozoneRepository geozones;
     private final SafetyConfigRepository safetyConfigs;
     private final CrewMemberRepository crewMembers;
+    private final VertiportRepository vertiports;
     private final Khoi4SyncService syncService;
     private final ObjectMapper mapper;
 
     public IntegrationController(FlightIntegrationService integration, FlightPlanService flightPlans, AuthService auth,
             MonitoringFeedbackService monitoringFeedback, DroneRepository drones, FlightPlanRepository flights,
             GeozoneRepository geozones, SafetyConfigRepository safetyConfigs, CrewMemberRepository crewMembers,
-            Khoi4SyncService syncService, ObjectMapper mapper) {
+            VertiportRepository vertiports, Khoi4SyncService syncService, ObjectMapper mapper) {
         this.integration = integration; this.flightPlans = flightPlans; this.auth = auth;
         this.monitoringFeedback = monitoringFeedback;
         this.drones = drones;
@@ -45,12 +46,13 @@ public class IntegrationController {
         this.geozones = geozones;
         this.safetyConfigs = safetyConfigs;
         this.crewMembers = crewMembers;
+        this.vertiports = vertiports;
         this.syncService = syncService;
         this.mapper = mapper;
     }
 
     @GetMapping("/integrations")
-    @Operation(summary = "Xem bản tin tích hợp", description = "ADMIN/MANAGER. Tối đa 100 bản tin mới nhất; không dùng tham số phân trang.")
+    @Operation(summary = "Xem bản tin tích hợp", description = "Chỉ ADMIN. Tối đa 100 bản tin mới nhất; không dùng tham số phân trang.")
     public List<IntegrationDeliveryResponse> list(
             @Parameter(description = "Lọc trạng thái bàn giao", schema = @Schema(implementation = vn.utm.common.enums.DeliveryStatus.class))
             @RequestParam(required = false) String status, @Parameter(hidden = true) HttpSession session) {
@@ -268,6 +270,16 @@ public class IntegrationController {
                 .filter(m -> m.isActive() && m.getDeletedAt() == null)
                 .sorted(Comparator.comparing(CrewMember::getCreatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
                 .map(syncService::toCrewMap)
+                .toList();
+    }
+
+    @CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.OPTIONS})
+    @GetMapping("/integration/vertiports")
+    @Operation(summary = "Danh sách sân đáp UAV đã duyệt cho Khối 2 & Khối 4", description = "Trả toàn bộ sân đáp APPROVED đang hiệu lực kèm tọa độ & cao độ elevationM.")
+    public List<Map<String, Object>> getIntegrationVertiports() {
+        return vertiports.findByActiveTrueAndApprovalStatusOrderByCreatedAtDesc("APPROVED").stream()
+                .filter(v -> v.getDeletedAt() == null)
+                .map(syncService::toVertiportMap)
                 .toList();
     }
 }

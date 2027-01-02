@@ -93,6 +93,31 @@ public class Khoi4SyncService {
         return item;
     }
 
+    public Map<String, Object> toVertiportMap(Vertiport v) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", v.getId());
+        item.put("code", v.getCode());
+        item.put("name", v.getName());
+        item.put("padType", v.getPadType());
+        item.put("latitude", v.getLatitude());
+        item.put("longitude", v.getLongitude());
+        item.put("elevationM", v.getElevationM());
+        item.put("widthM", v.getWidthM());
+        item.put("lengthM", v.getLengthM());
+        item.put("yawDeg", v.getYawDeg());
+        item.put("maxUavWeightKg", v.getMaxUavWeightKg());
+        item.put("capacity", v.getCapacity());
+        item.put("address", v.getAddress());
+        item.put("description", v.getDescription());
+        item.put("approvalStatus", v.getApprovalStatus());
+        item.put("approvalNote", v.getApprovalNote());
+        item.put("approvedBy", v.getApprovedBy());
+        item.put("active", v.isActive() && v.getDeletedAt() == null);
+        item.put("createdAt", v.getCreatedAt());
+        item.put("updatedAt", v.getUpdatedAt());
+        return item;
+    }
+
     public void pushGeozone(String eventType, Geozone z) {
         monitoring.pushMonitoringEventAsync("/api/integration/geozones",
                 envelope(eventType, "geozone", toGeozoneMap(z)));
@@ -111,6 +136,11 @@ public class Khoi4SyncService {
     public void pushCrew(String eventType, CrewMember m) {
         monitoring.pushMonitoringEventAsync("/api/integration/crew",
                 envelope(eventType, "crewMember", toCrewMap(m)));
+    }
+
+    public void pushVertiport(String eventType, Vertiport v) {
+        monitoring.pushMonitoringEventAsync("/api/integration/vertiports",
+                envelope(eventType, "vertiport", toVertiportMap(v)));
     }
 
     private Map<String, Object> envelope(String eventType, String key, Map<String, Object> data) {

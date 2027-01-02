@@ -36,6 +36,7 @@ public class GeozoneService {
 
     @Transactional(readOnly = true)
     public PageResponse<Geozone> list(Map<String, String> params, UserAccount actor) {
+        auth.requireOperational(actor);
         int page = Integer.parseInt(params.getOrDefault("page", "0"));
         int size = Integer.parseInt(params.getOrDefault("size", "10"));
         if (page < 0 || size < 1 || size > 100) throw new IllegalArgumentException("page >= 0, size từ 1 đến 100");
