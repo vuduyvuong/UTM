@@ -59,6 +59,175 @@ class SimulatedUAV:
     trail: List[Tuple[float, float, float]] = field(default_factory=list)
     reached_final_wp: bool = False
     mission_completed: bool = False
+    departure_elevation_m: float = 0.0
+    destination_elevation_m: float = 0.0
+    landing_elevation_m: float = 0.0
+
+
+DEFAULT_APPROVED_VERTIPORTS: List[Dict[str, Any]] = [
+    {
+        "id": "seed-vp-c1",
+        "code": "VP-DN-C1",
+        "name": "Vertiport Nóc Tòa Trung Tâm 1",
+        "padType": "ROOFTOP_MULTIROTOR",
+        "latitude": 16.054823,
+        "longitude": 108.230768,
+        "elevationM": 16.0,
+        "widthM": 13.0,
+        "lengthM": 14.0,
+        "yawDeg": 100.0,
+        "maxUavWeightKg": 25.0,
+        "capacity": 2,
+        "approvalStatus": "APPROVED",
+    },
+    {
+        "id": "seed-vp-c2",
+        "code": "VP-DN-C2",
+        "name": "Vertiport Nóc Tòa Trung Tâm 2",
+        "padType": "ROOFTOP_MULTIROTOR",
+        "latitude": 16.054495,
+        "longitude": 108.231257,
+        "elevationM": 17.1,
+        "widthM": 13.0,
+        "lengthM": 14.0,
+        "yawDeg": 100.0,
+        "maxUavWeightKg": 25.0,
+        "capacity": 2,
+        "approvalStatus": "APPROVED",
+    },
+    {
+        "id": "seed-vp-c3",
+        "code": "VP-DN-C3",
+        "name": "Vertiport Nóc Tòa Trung Tâm 3",
+        "padType": "ROOFTOP_MULTIROTOR",
+        "latitude": 16.054919,
+        "longitude": 108.231227,
+        "elevationM": 14.7,
+        "widthM": 11.0,
+        "lengthM": 14.5,
+        "yawDeg": 95.0,
+        "maxUavWeightKg": 25.0,
+        "capacity": 2,
+        "approvalStatus": "APPROVED",
+    },
+    {
+        "id": "seed-vp-c4",
+        "code": "VP-DN-C4",
+        "name": "Vertiport Nóc Tòa Trung Tâm 4",
+        "padType": "ROOFTOP_MULTIROTOR",
+        "latitude": 16.054148,
+        "longitude": 108.232472,
+        "elevationM": 19.5,
+        "widthM": 15.5,
+        "lengthM": 12.0,
+        "yawDeg": 5.0,
+        "maxUavWeightKg": 25.0,
+        "capacity": 2,
+        "approvalStatus": "APPROVED",
+    },
+    {
+        "id": "seed-vp-admin",
+        "code": "VP-DN-ADMIN",
+        "name": "Vertiport Nóc Tháp Hành Chính Bắc",
+        "padType": "ROOFTOP_MULTIROTOR",
+        "latitude": 16.066522,
+        "longitude": 108.222215,
+        "elevationM": 114.3,
+        "widthM": 32.0,
+        "lengthM": 26.0,
+        "yawDeg": 175.0,
+        "maxUavWeightKg": 25.0,
+        "capacity": 2,
+        "approvalStatus": "APPROVED",
+    },
+    {
+        "id": "seed-vp-east",
+        "code": "VP-DN-EAST",
+        "name": "Vertiport Nóc Cao Ốc Bờ Đông",
+        "padType": "ROOFTOP_MULTIROTOR",
+        "latitude": 16.061283,
+        "longitude": 108.235535,
+        "elevationM": 107.4,
+        "widthM": 17.5,
+        "lengthM": 26.0,
+        "yawDeg": 105.0,
+        "maxUavWeightKg": 25.0,
+        "capacity": 2,
+        "approvalStatus": "APPROVED",
+    },
+    {
+        "id": "seed-vp-west",
+        "code": "VP-DN-WEST",
+        "name": "Vertiport Nóc Tháp Cầu Rồng Tây",
+        "padType": "ROOFTOP_MULTIROTOR",
+        "latitude": 16.061528,
+        "longitude": 108.221378,
+        "elevationM": 105.6,
+        "widthM": 18.0,
+        "lengthM": 11.8,
+        "yawDeg": 80.0,
+        "maxUavWeightKg": 25.0,
+        "capacity": 2,
+        "approvalStatus": "APPROVED",
+    },
+]
+
+
+def normalize_approved_vertiport(raw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    code = str(raw.get("code") or "").strip()
+    name = str(raw.get("name") or "").strip()
+    lat_raw = raw.get("latitude") if raw.get("latitude") is not None else raw.get("lat")
+    lon_raw = raw.get("longitude") if raw.get("longitude") is not None else raw.get("lng") or raw.get("lon")
+    if not code or not name or lat_raw is None or lon_raw is None:
+        return None
+    try:
+        lat = float(lat_raw)
+        lon = float(lon_raw)
+    except (TypeError, ValueError):
+        return None
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return None
+    status = str(raw.get("approvalStatus") or raw.get("approval_status") or "APPROVED").strip().upper()
+    if status != "APPROVED":
+        return None
+    if raw.get("active") is False:
+        return None
+    pad_type = str(raw.get("padType") or raw.get("pad_type") or "ROOFTOP_MULTIROTOR").strip().upper()
+    if pad_type not in ("ROOFTOP_MULTIROTOR", "GROUND_FIXED_WING", "VTOL_HYBRID"):
+        pad_type = "ROOFTOP_MULTIROTOR"
+
+    def _num(val: Any, fallback: float) -> float:
+        try:
+            v = float(val)
+            return v if math.isfinite(v) else fallback
+        except (TypeError, ValueError):
+            return fallback
+
+    elev = max(0.0, _num(raw.get("elevationM") if raw.get("elevationM") is not None else raw.get("elevation_m"), 0.0))
+    width_m = _clamp(_num(raw.get("widthM") if raw.get("widthM") is not None else raw.get("width_m"), 20.0 if pad_type == "GROUND_FIXED_WING" else 14.0), 4.0, 500.0)
+    length_m = _clamp(_num(raw.get("lengthM") if raw.get("lengthM") is not None else raw.get("length_m"), 180.0 if pad_type == "GROUND_FIXED_WING" else 14.0), 4.0, 1500.0)
+    yaw_deg = _num(raw.get("yawDeg") if raw.get("yawDeg") is not None else raw.get("yaw_deg"), 0.0)
+    max_w = max(1.0, _num(raw.get("maxUavWeightKg") if raw.get("maxUavWeightKg") is not None else raw.get("max_uav_weight_kg"), 25.0))
+    cap = max(1, int(round(_num(raw.get("capacity"), 2.0))))
+    return {
+        "id": str(raw.get("id") or code),
+        "code": code,
+        "name": name,
+        "padType": pad_type,
+        "latitude": lat,
+        "longitude": lon,
+        "elevationM": round(elev, 2),
+        "widthM": round(width_m, 2),
+        "lengthM": round(length_m, 2),
+        "yawDeg": round(yaw_deg, 2),
+        "maxUavWeightKg": round(max_w, 2),
+        "capacity": cap,
+        "address": raw.get("address"),
+        "description": raw.get("description"),
+        "approvalStatus": "APPROVED",
+    }
 
 
 def _haversine_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -100,7 +269,7 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 def _normalize_alt_mvp(alt: float) -> float:
-    if 10.0 <= alt <= 180.0:
+    if 0.0 <= alt <= 180.0:
         return round(alt, 1)
     return round(_clamp(alt, 35.0, 120.0), 1)
 
@@ -204,6 +373,50 @@ class PX4SitlEngine:
         self.wind_direction_deg = 75.0
         self.temperature_c = 28.5
         self.uavs: Dict[str, SimulatedUAV] = {}
+        self.approved_vertiports: List[Dict[str, Any]] = [dict(v) for v in DEFAULT_APPROVED_VERTIPORTS]
+
+    def sync_approved_vertiports(self, raw_vertiports: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Updates the approved Vertiport list from Khối 1 (:8080/api/vertiports/approved)."""
+        normalized: List[Dict[str, Any]] = []
+        seen_codes: set[str] = set()
+        for item in raw_vertiports or []:
+            vp = normalize_approved_vertiport(item)
+            if vp is not None and vp["code"].upper() not in seen_codes:
+                seen_codes.add(vp["code"].upper())
+                normalized.append(vp)
+        if normalized:
+            self.approved_vertiports = normalized
+            for uav in self.uavs.values():
+                if uav.waypoints:
+                    uav.departure_elevation_m = self.resolve_pad_elevation_m(
+                        uav.waypoints[0].latitude, uav.waypoints[0].longitude
+                    )
+                    uav.destination_elevation_m = self.resolve_pad_elevation_m(
+                        uav.waypoints[-1].latitude, uav.waypoints[-1].longitude
+                    )
+                    if uav.landed_state == "ON_GROUND" and not uav.reached_final_wp:
+                        uav.altitude_agl_m = uav.departure_elevation_m
+        return list(self.approved_vertiports)
+
+    def resolve_vertiport_at(self, lat: float, lon: float) -> Optional[Dict[str, Any]]:
+        best: Optional[Dict[str, Any]] = None
+        best_dist = float("inf")
+        for vp in self.approved_vertiports:
+            dist = _haversine_distance_m(lat, lon, float(vp["latitude"]), float(vp["longitude"]))
+            match_radius = max(45.0, float(vp.get("lengthM") or 14.0) * 0.6)
+            if dist <= match_radius and dist < best_dist:
+                best = vp
+                best_dist = dist
+        return best
+
+    def resolve_pad_elevation_m(self, lat: float, lon: float) -> float:
+        vp = self.resolve_vertiport_at(lat, lon)
+        if vp is None:
+            return 0.0
+        return round(max(0.0, float(vp.get("elevationM") or 0.0)), 2)
+
+    def _matches_any_approved_vertiport(self, waypoints: List[Waypoint4D]) -> bool:
+        return any(self.resolve_vertiport_at(w.latitude, w.longitude) is not None for w in waypoints)
 
     def register_flight_plan(self, plan_payload: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -317,7 +530,7 @@ class PX4SitlEngine:
         if len(parsed_wps) < 2:
             # Default safe on-land Da Nang Vertiport corridor when waypoints omitted
             parsed_wps = _default_danang_waypoints(len(self.uavs))
-        else:
+        elif not self._matches_any_approved_vertiport(parsed_wps):
             parsed_wps = _normalize_waypoints_to_danang_mvp(parsed_wps, seed_key=flight_plan_id)
 
         perf = src.get("performanceProfile") if isinstance(src.get("performanceProfile"), dict) else {}
@@ -332,7 +545,10 @@ class PX4SitlEngine:
         sys_id = existing.system_id if existing else len(self.uavs) + 1
         start_wp = parsed_wps[0]
         next_wp = parsed_wps[1]
+        end_wp = parsed_wps[-1]
         init_heading = _bearing_deg(start_wp.latitude, start_wp.longitude, next_wp.latitude, next_wp.longitude)
+        dep_elev = self.resolve_pad_elevation_m(start_wp.latitude, start_wp.longitude)
+        dest_elev = self.resolve_pad_elevation_m(end_wp.latitude, end_wp.longitude)
 
         uav = SimulatedUAV(
             uav_id=uav_id,
@@ -342,14 +558,17 @@ class PX4SitlEngine:
             waypoints=parsed_wps,
             latitude=start_wp.latitude,
             longitude=start_wp.longitude,
-            altitude_agl_m=0.0,
-            target_altitude_m=start_wp.altitude_m,
+            altitude_agl_m=dep_elev,
+            target_altitude_m=max(dep_elev, start_wp.altitude_m),
             groundspeed_m_s=0.0,
             target_speed_m_s=target_speed,
             heading_deg=init_heading,
             current_wp_idx=1,
             flight_mode="AUTO.TAKEOFF",
             landed_state="TAKING_OFF",
+            departure_elevation_m=dep_elev,
+            destination_elevation_m=dest_elev,
+            landing_elevation_m=dest_elev,
         )
         self.uavs[uav_id] = uav
         return {
@@ -417,7 +636,7 @@ class PX4SitlEngine:
 
             if len(parsed_wps) < 2:
                 parsed_wps = _default_danang_waypoints(len(self.uavs))
-            else:
+            elif not self._matches_any_approved_vertiport(parsed_wps):
                 parsed_wps = _normalize_waypoints_to_danang_mvp(parsed_wps, seed_key=flight_plan_id)
 
             raw_speed = entry.get("maxSpeed")
@@ -430,7 +649,10 @@ class PX4SitlEngine:
 
             start_wp = parsed_wps[0]
             next_wp = parsed_wps[1]
+            end_wp = parsed_wps[-1]
             init_heading = _bearing_deg(start_wp.latitude, start_wp.longitude, next_wp.latitude, next_wp.longitude)
+            dep_elev = self.resolve_pad_elevation_m(start_wp.latitude, start_wp.longitude)
+            dest_elev = self.resolve_pad_elevation_m(end_wp.latitude, end_wp.longitude)
 
             self.uavs[serial] = SimulatedUAV(
                 uav_id=serial,
@@ -440,8 +662,8 @@ class PX4SitlEngine:
                 waypoints=parsed_wps,
                 latitude=start_wp.latitude,
                 longitude=start_wp.longitude,
-                altitude_agl_m=0.0,
-                target_altitude_m=start_wp.altitude_m if has_active_plan else 0.0,
+                altitude_agl_m=dep_elev,
+                target_altitude_m=max(dep_elev, start_wp.altitude_m) if has_active_plan else dep_elev,
                 groundspeed_m_s=0.0,
                 target_speed_m_s=target_speed,
                 heading_deg=init_heading,
@@ -449,6 +671,9 @@ class PX4SitlEngine:
                 flight_mode="AUTO.TAKEOFF" if has_active_plan else "AUTO.LAND",
                 armed=has_active_plan,
                 landed_state="TAKING_OFF" if has_active_plan else "ON_GROUND",
+                departure_elevation_m=dep_elev,
+                destination_elevation_m=dest_elev,
+                landing_elevation_m=dest_elev if has_active_plan else dep_elev,
             )
             added.append(serial)
         return added
@@ -615,31 +840,44 @@ class PX4SitlEngine:
             uav.current_wp_idx = 0
             uav.target_heading_deg = None
             uav.target_speed_m_s = 14.0
+            if uav.waypoints:
+                uav.departure_elevation_m = self.resolve_pad_elevation_m(
+                    uav.waypoints[0].latitude, uav.waypoints[0].longitude
+                )
+            uav.landing_elevation_m = uav.departure_elevation_m
             uav.flight_mode = "AUTO.RTL"
-            msg = f"PX4 MAV_CMD_NAV_RETURN_TO_LAUNCH: UAV {uav_id} quay về điểm xuất phát (WP-0)"
+            msg = f"PX4 MAV_CMD_NAV_RETURN_TO_LAUNCH: UAV {uav_id} quay về sân xuất phát (WP-0, cao độ {uav.departure_elevation_m}m)"
 
         elif cmd in ("TAKEOFF", "RESTART_TAKEOFF"):
             start_wp = uav.waypoints[0] if uav.waypoints else Waypoint4D(0, "WP-0", uav.latitude, uav.longitude, 75.0)
+            dep_elev = self.resolve_pad_elevation_m(start_wp.latitude, start_wp.longitude)
             uav.latitude = start_wp.latitude
             uav.longitude = start_wp.longitude
-            uav.altitude_agl_m = 0.0
-            uav.target_altitude_m = float(parameters.get("target_altitude_m") or start_wp.altitude_m or 75.0)
+            uav.departure_elevation_m = dep_elev
+            uav.altitude_agl_m = dep_elev
+            uav.target_altitude_m = max(
+                dep_elev + 5.0, float(parameters.get("target_altitude_m") or start_wp.altitude_m or 75.0)
+            )
             uav.groundspeed_m_s = 0.0
             uav.target_speed_m_s = 13.5
             uav.current_wp_idx = 1 if len(uav.waypoints) > 1 else 0
             uav.target_heading_deg = None
+            uav.reached_final_wp = False
+            uav.mission_completed = False
             uav.flight_mode = "AUTO.TAKEOFF"
             uav.landed_state = "TAKING_OFF"
             uav.armed = True
             uav.trail.clear()
-            msg = f"PX4 MAV_CMD_NAV_TAKEOFF: UAV {uav_id} cất cánh thẳng đứng từ mặt đất (0.0m -> {uav.target_altitude_m}m AGL)"
+            msg = f"PX4 MAV_CMD_NAV_TAKEOFF: UAV {uav_id} cất cánh thẳng đứng từ sân đáp ({dep_elev}m -> {uav.target_altitude_m}m)"
 
         elif cmd in ("LAND", "AUTO_LAND"):
-            uav.target_altitude_m = 0.0
+            pad_elev = self.resolve_pad_elevation_m(uav.latitude, uav.longitude)
+            uav.landing_elevation_m = pad_elev
+            uav.target_altitude_m = pad_elev
             uav.target_speed_m_s = 0.0
             uav.flight_mode = "AUTO.LAND"
             uav.landed_state = "LANDING"
-            msg = f"PX4 MAV_CMD_NAV_LAND: UAV {uav_id} hạ cánh thẳng đứng xuống mặt đất (0.0m AGL)"
+            msg = f"PX4 MAV_CMD_NAV_LAND: UAV {uav_id} hạ cánh thẳng đứng xuống cao độ sân đáp ({pad_elev}m)"
 
         else:
             return (
@@ -686,17 +924,19 @@ class PX4SitlEngine:
                     uav.altitude_agl_m += uav.climb_rate_m_s * dt_sec
                     uav.landed_state = "TAKING_OFF"
             elif uav.flight_mode == "AUTO.LAND":
+                floor_m = max(0.0, uav.landing_elevation_m)
                 uav.groundspeed_m_s = max(0.0, uav.groundspeed_m_s - 4.0 * dt_sec)
-                if uav.altitude_agl_m <= 0.3:
-                    uav.altitude_agl_m = 0.0
+                rem_alt = uav.altitude_agl_m - floor_m
+                if rem_alt <= 0.3:
+                    uav.altitude_agl_m = round(floor_m, 2)
                     uav.climb_rate_m_s = 0.0
                     uav.groundspeed_m_s = 0.0
                     uav.landed_state = "ON_GROUND"
                     if uav.reached_final_wp:
                         uav.mission_completed = True
                 else:
-                    uav.climb_rate_m_s = -min(4.0, max(1.5, uav.altitude_agl_m * 0.4))
-                    uav.altitude_agl_m = max(0.0, uav.altitude_agl_m + uav.climb_rate_m_s * dt_sec)
+                    uav.climb_rate_m_s = -min(4.0, max(1.5, rem_alt * 0.4))
+                    uav.altitude_agl_m = max(floor_m, uav.altitude_agl_m + uav.climb_rate_m_s * dt_sec)
                     uav.landed_state = "LANDING"
             else:
                 uav.landed_state = "IN_AIR"
@@ -721,18 +961,27 @@ class PX4SitlEngine:
                         uav.flight_plan_id.startswith("FP-DANANG-") or uav.flight_plan_id.startswith("REG-")
                     )
                     if uav.flight_mode == "AUTO.RTL":
-                        # Arrived back at launch pad A (WP-0) -> descend vertically to recover UAV
+                        # Arrived back at launch pad A (WP-0) after explicit RTL -> descend to pad A elevationM
+                        dep_elev = self.resolve_pad_elevation_m(target_wp.latitude, target_wp.longitude)
+                        uav.departure_elevation_m = dep_elev
+                        uav.landing_elevation_m = dep_elev
+                        uav.latitude = target_wp.latitude
+                        uav.longitude = target_wp.longitude
                         uav.reached_final_wp = True
                         uav.flight_mode = "AUTO.LAND"
-                        uav.target_altitude_m = 0.0
+                        uav.target_altitude_m = dep_elev
                         uav.target_speed_m_s = 0.0
                     elif is_registered_mission and uav.current_wp_idx >= len(uav.waypoints) - 1:
-                        # Outbound mission A -> B complete: return to launch (B -> A) for UAV recovery
+                        # Arrived at destination pad B -> descend directly onto destination pad B elevationM
+                        dest_elev = self.resolve_pad_elevation_m(target_wp.latitude, target_wp.longitude)
+                        uav.destination_elevation_m = dest_elev
+                        uav.landing_elevation_m = dest_elev
+                        uav.latitude = target_wp.latitude
+                        uav.longitude = target_wp.longitude
                         uav.reached_final_wp = True
-                        uav.flight_mode = "AUTO.RTL"
-                        uav.current_wp_idx = 0
-                        uav.target_altitude_m = uav.waypoints[0].altitude_m
-                        target_wp = uav.waypoints[0]
+                        uav.flight_mode = "AUTO.LAND"
+                        uav.target_altitude_m = dest_elev
+                        uav.target_speed_m_s = 0.0
                     elif uav.flight_mode == "AUTO.MISSION" and uav.current_wp_idx >= len(uav.waypoints) - 1:
                         # Loop strictly forward A -> B so UAV never flies backwards B -> A
                         start_wp = uav.waypoints[0]

@@ -181,3 +181,80 @@ def test_khoi2_out_of_danang_plan_matches_khoi4_mvp_coordinates():
     assert (wps[0].latitude, wps[0].longitude, wps[0].altitude_m) == (16.066275, 108.226647, 57.0)
     assert (wps[1].latitude, wps[1].longitude, wps[1].altitude_m) == (16.066275, 108.233147, 110.0)
 
+
+def test_khoi2_syncs_new_vertiport_and_lands_at_destination_elevation():
+    engine = PX4SitlEngine()
+    synced = engine.sync_approved_vertiports(
+        [
+            {
+                "id": "vp-dep-16",
+                "code": "VP-DN-C1",
+                "name": "Vertiport Nóc Tòa Trung Tâm 1",
+                "padType": "ROOFTOP_MULTIROTOR",
+                "latitude": 16.054823,
+                "longitude": 108.230768,
+                "elevationM": 16.0,
+                "widthM": 13.0,
+                "lengthM": 14.0,
+                "yawDeg": 100.0,
+                "approvalStatus": "APPROVED",
+            },
+            {
+                "id": "vp-dest-42",
+                "code": "VP-NEW-42",
+                "name": "Vertiport Mới Thêm Ở :8080",
+                "padType": "ROOFTOP_MULTIROTOR",
+                "latitude": 16.055800,
+                "longitude": 108.231500,
+                "elevationM": 42.5,
+                "widthM": 14.0,
+                "lengthM": 14.0,
+                "yawDeg": 30.0,
+                "approvalStatus": "APPROVED",
+            },
+        ]
+    )
+    assert len(synced) == 2
+    assert engine.resolve_pad_elevation_m(16.055800, 108.231500) == 42.5
+
+    engine.register_flight_plan(
+        {
+            "eventId": "evt-vp-land",
+            "eventType": "flightplan.accepted",
+            "flightPlan": {
+                "flightId": "FP-VP-LAND-01",
+                "serialNumber": "UAV-VP-01",
+                "status": "APPROVED",
+                "waypoints": [
+                    {"name": "VP-DN-C1", "latitude": 16.054823, "longitude": 108.230768, "altitude": 21.0},
+                    {"name": "VP-NEW-42", "latitude": 16.055800, "longitude": 108.231500, "altitude": 47.5},
+                ],
+            },
+        }
+    )
+    uav = engine.uavs["UAV-VP-01"]
+    assert uav.altitude_agl_m == 16.0
+    assert uav.departure_elevation_m == 16.0
+    assert uav.destination_elevation_m == 42.5
+
+    # Step simulation until mission completes at destination pad B
+    for _ in range(400):
+        engine.step(0.2)
+        if uav.mission_completed:
+            break
+
+    assert uav.mission_completed is True
+    assert uav.landed_state == "ON_GROUND"
+    assert abs(uav.altitude_agl_m - 42.5) < 1e-2
+    assert abs(uav.latitude - 16.055800) < 1e-4
+    assert abs(uav.longitude - 108.231500) < 1e-4
+
+    with TestClient(app) as client:
+        vp_res = client.get("/api/vertiports")
+        assert vp_res.status_code == 200
+        assert len(vp_res.json()) >= 7
+        st_res = client.get("/api/state")
+        assert st_res.status_code == 200
+        assert "vertiports" in st_res.json()
+
+

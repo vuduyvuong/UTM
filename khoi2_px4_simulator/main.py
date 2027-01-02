@@ -69,6 +69,11 @@ VUONG_REGISTERED_UAVS_URL = os.environ.get(
     "VUONG_REGISTERED_UAVS_URL",
     "http://127.0.0.1:8080/api/integration/registered-uavs",
 )
+_DEFAULT_KHOI1_ORIGIN = VUONG_REGISTERED_UAVS_URL.split("/api/")[0] if "/api/" in VUONG_REGISTERED_UAVS_URL else "http://127.0.0.1:8080"
+VUONG_APPROVED_VERTIPORTS_URL = os.environ.get(
+    "VUONG_APPROVED_VERTIPORTS_URL",
+    f"{_DEFAULT_KHOI1_ORIGIN.rstrip('/')}/api/vertiports/approved",
+)
 
 
 class CommandRequest(BaseModel):
@@ -112,7 +117,23 @@ async def _simulation_loop() -> None:
         await asyncio.sleep(0.1)
 
 
+async def _sync_vertiports_from_vuong() -> List[Dict[str, Any]]:
+    def _fetch() -> Any:
+        with urllib.request.urlopen(VUONG_APPROVED_VERTIPORTS_URL, timeout=2.0) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    try:
+        payload = await asyncio.to_thread(_fetch)
+        if isinstance(payload, list):
+            return engine.sync_approved_vertiports(payload)
+    except Exception:
+        pass
+    return list(engine.approved_vertiports)
+
+
 async def _sync_uavs_from_vuong() -> List[str]:
+    await _sync_vertiports_from_vuong()
+
     def _fetch() -> Any:
         with urllib.request.urlopen(VUONG_REGISTERED_UAVS_URL, timeout=2.0) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -230,8 +251,17 @@ async def get_live_state() -> Dict[str, Any]:
         "sqlite_latest_by_uav": db_latest,
         "routes": routes,
         "trails": trails,
+        "vertiports": engine.approved_vertiports,
         "recent_commands": store.get_command_logs(session_id=session_id, limit=15),
     }
+
+
+@app.get("/api/vertiports")
+async def get_synced_vertiports(refresh: bool = Query(default=False)) -> List[Dict[str, Any]]:
+    """Returns approved Vertiports synced from Khối 1 (:8080/api/vertiports/approved)."""
+    if refresh:
+        return await _sync_vertiports_from_vuong()
+    return list(engine.approved_vertiports)
 
 
 @app.post("/api/sessions/new")
@@ -327,9 +357,14 @@ async def post_control_command(req: CommandRequest) -> Dict[str, Any]:
 
 @app.post("/api/sync-vuong")
 async def trigger_sync_from_vuong() -> Dict[str, Any]:
-    """Triggers immediate sync of registered drones & active plans from Vương (Khối 1 :8080)."""
+    """Triggers immediate sync of approved Vertiports, registered drones & active plans from Khối 1 (:8080)."""
     synced = await _sync_uavs_from_vuong()
-    return {"synced": synced, "total_uavs": list(engine.uavs.keys())}
+    return {
+        "synced": synced,
+        "total_uavs": list(engine.uavs.keys()),
+        "vertiport_count": len(engine.approved_vertiports),
+        "vertiports": engine.approved_vertiports,
+    }
 
 
 @app.get("/api/px4-live/status")

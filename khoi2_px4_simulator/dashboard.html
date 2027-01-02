@@ -252,7 +252,10 @@
         <select id="uavSelect" onchange="window.focusSelectedUav()">
           <option value="">-- Chưa có UAV --</option>
         </select>
-        <button class="btn btn-green" onclick="window.syncFromVuong()" title="Đồng bộ UAV đã đăng ký từ Vương (:8080)">🔄 Đồng bộ UAV</button>
+        <button class="btn btn-green" onclick="window.syncFromVuong()" title="Đồng bộ Sân đáp & UAV đã đăng ký từ Khối 1 (:8080)">🔄 Đồng bộ Khối 1</button>
+        <select id="vertiportSelect" onchange="window.focusSelectedVertiport()" title="Bay camera tới Sân đáp đã duyệt từ Khối 1 (:8080)">
+          <option value="">🛬 Sân đáp (0)</option>
+        </select>
         <button class="btn btn-slate" onclick="window.setCameraPreset('overview')">🏙️ Toàn cảnh 3D</button>
         <button class="btn btn-slate" onclick="window.setCameraPreset('dragon')">🐉 Cầu Rồng</button>
         <button class="btn btn-slate" onclick="window.setCameraPreset('songhan')">🌉 Cầu Sông Hàn</button>
@@ -368,6 +371,7 @@
       buildDaNangCityEnvironment,
       applyOuterCityTheme,
       DaNangLodMapStreamer,
+      syncApprovedVertiportsGroup,
       wgs84ToThree,
     } from '/danang_city_3d.js';
 
@@ -447,6 +451,52 @@
     let currentMapTheme = 'DAYLIGHT';
     let cityGroup = null;
     let lodStreamer = null;
+    const vertiportsGroup = new THREE.Group();
+    vertiportsGroup.name = 'APPROVED_VERTIPORTS_3D';
+    scene.add(vertiportsGroup);
+    let syncedVertiports = [];
+    let lastVertiportsSig = '';
+
+    function refreshVertiports3D(list, force = false) {
+      if (!Array.isArray(list) || list.length === 0) return;
+      const sig = list
+        .map(v => `${v.code}:${Number(v.latitude).toFixed(6)}:${Number(v.longitude).toFixed(6)}:${Number(v.elevationM || 0).toFixed(1)}:${v.widthM}:${v.lengthM}:${v.yawDeg}:${v.padType}`)
+        .join('|');
+      if (!force && sig === lastVertiportsSig) return;
+      lastVertiportsSig = sig;
+      syncedVertiports = list;
+      syncApprovedVertiportsGroup(
+        vertiportsGroup,
+        syncedVertiports,
+        (x, z) => (lodStreamer ? lodStreamer.getGroundElevationAt(x, z) : 0)
+      );
+      const vpSel = document.getElementById('vertiportSelect');
+      if (vpSel) {
+        const prev = vpSel.value;
+        vpSel.innerHTML =
+          `<option value="">🛬 Sân đáp (${syncedVertiports.length})</option>` +
+          syncedVertiports
+            .map(v => `<option value="${v.code}">${v.code} · ${v.name} (${Number(v.elevationM || 0)}m)</option>`)
+            .join('');
+        if (prev && syncedVertiports.some(v => v.code === prev)) vpSel.value = prev;
+      }
+    }
+
+    window.focusSelectedVertiport = function() {
+      const vpSel = document.getElementById('vertiportSelect');
+      if (!vpSel || !vpSel.value) return;
+      const vp = syncedVertiports.find(v => v.code === vpSel.value);
+      if (!vp) return;
+      const p = wgs84ToThree(Number(vp.latitude), Number(vp.longitude), 0);
+      const gY = lodStreamer ? lodStreamer.getGroundElevationAt(p.x, p.z) : 0;
+      const deckY = Math.max(Number(vp.elevationM || 0), gY);
+      const span = Math.max(14, Number(vp.widthM || 14), Number(vp.lengthM || 14));
+      const dist = Math.min(200, Math.max(60, span * 2.8));
+      document.getElementById('followCheckbox').checked = false;
+      controls.target.set(p.x, deckY + 2, p.z);
+      camera.position.set(p.x - dist * 0.72, deckY + dist * 0.68, p.z + dist * 0.82);
+      controls.update();
+    };
 
     function applySceneTheme(theme) {
       currentMapTheme = theme;
@@ -500,6 +550,9 @@
           initialTheme: currentMapTheme,
           onStatsChange: (stats) => {
             if (badge) badge.textContent = `🗺️ ${stats.modeLabel}`;
+            if (stats.ready && syncedVertiports.length > 0) {
+              refreshVertiports3D(syncedVertiports, true);
+            }
           },
         });
         cityGroup.add(lodStreamer.rootGroup);
@@ -800,6 +853,9 @@
         const liveUavs = data.live_uavs || {};
         const routes = data.routes || {};
         const trails = data.trails || {};
+        if (Array.isArray(data.vertiports)) {
+          refreshVertiports3D(data.vertiports);
+        }
 
         // Dynamically sync #uavSelect dropdown with all live/registered UAVs (including Vương drones e.g. 123123123)
         const uavKeys = Object.keys(liveUavs);
@@ -831,7 +887,7 @@
         function resolveAglWorldPos(lat, lon, altM) {
           const p = wgs84ToThree(lat, lon, altM);
           const gY = lodStreamer ? lodStreamer.getGroundElevationAt(p.x, p.z) : 0;
-          p.y = gY + Math.max(0.8, altM);
+          p.y = Math.max(gY + 0.5, altM + 0.35);
           return p;
         }
 
@@ -884,10 +940,10 @@
             entry.trailLine.geometry.setFromPoints(pts);
           }
 
-          // Update planned 3D route loop
+          // Update planned 3D route corridor
           if (routes[uid] && routes[uid].length > 1) {
             const rPts = routes[uid].map(wp => resolveAglWorldPos(wp.latitude, wp.longitude, wp.altitude_m));
-            rPts.push(rPts[0]);
+            if (uid.startsWith('uav-')) rPts.push(rPts[0]);
             entry.routeLine.geometry.setFromPoints(rPts);
             entry.routeLine.computeLineDistances();
           }
@@ -937,16 +993,20 @@
 
     window.syncFromVuong = async function() {
       const stEl = document.getElementById('cmdStatusText');
-      if (stEl) stEl.textContent = 'Đang đồng bộ danh sách UAV từ Vương (:8080)...';
+      if (stEl) stEl.textContent = 'Đang đồng bộ Sân đáp & UAV từ Khối 1 (:8080)...';
       try {
         const res = await fetch('/api/sync-vuong', { method: 'POST' });
         const data = await res.json();
+        if (Array.isArray(data.vertiports)) {
+          refreshVertiports3D(data.vertiports);
+        }
         await fetchLiveState();
         if (stEl) {
           const added = (data.synced || []).length;
+          const vpCount = data.vertiport_count ?? syncedVertiports.length;
           stEl.textContent = added > 0
-            ? `✔ Đã đồng bộ thêm ${added} UAV từ Vương: ${data.synced.join(', ')}`
-            : `✔ Đã đồng bộ đủ ${(data.total_uavs || []).length} UAV trên hệ thống.`;
+            ? `✔ Đã đồng bộ ${vpCount} sân đáp & thêm ${added} UAV từ Khối 1: ${data.synced.join(', ')}`
+            : `✔ Đã đồng bộ ${vpCount} sân đáp & ${(data.total_uavs || []).length} UAV từ Khối 1.`;
         }
       } catch (e) {
         if (stEl) stEl.textContent = '⚠ Không kết nối được máy chủ đồng bộ.';
